@@ -90,4 +90,7 @@ jobs:
       - name: "Build Python extension"
         run: cd crates/python && uv run --with maturin maturin develop
       - name: "Run Python tests"
-        run: cd crates/python && uv run --with pytest pytest tests/
+        # tzdata: current ubuntu runners' uv-managed CPython cannot find
+        # system tzdata for US/Pacific (needed by the pyo3 chrono-tz ->
+        # datetime conversion); the tzdata package is zoneinfo's fallback.
+        run: cd crates/python && uv run --with pytest --with tzdata pytest tests/

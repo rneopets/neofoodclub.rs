@@ -188,13 +188,22 @@ impl NeoFoodClub {
     }
 
     /// Creates a Bets object that consists of a gambit of the given 5-bet pirates binary.
-    pub fn make_gambit_bets(&self, pirates_binary: u32) -> Bets {
-        assert_eq!(
-            pirates_binary.count_ones(),
-            5,
-            "Pirates binary must have 5 pirates."
-        );
+    /// Returns an error if the binary does not select exactly one pirate per arena.
+    pub fn make_gambit_bets(&self, pirates_binary: u32) -> Result<Bets, NfcError> {
+        for mask in BIT_MASKS {
+            if (pirates_binary & mask).count_ones() != 1 {
+                return Err(NfcError::InvalidBet(
+                    "Pirates binary must select exactly one pirate per arena.".to_string(),
+                ));
+            }
+        }
 
+        Ok(self.make_gambit_bets_unchecked(pirates_binary))
+    }
+
+    /// Gambit construction for a binary already known to select exactly one
+    /// pirate per arena. Skips validation; callers must guarantee that.
+    fn make_gambit_bets_unchecked(&self, pirates_binary: u32) -> Bets {
         // get indices of all bets that contain the pirates in the pirates_binary
         let data = self.round_dict_data();
         let bins = &data.bins;
@@ -216,7 +225,7 @@ impl NeoFoodClub {
     pub fn make_best_gambit_bets(&self) -> Bets {
         let max_ter_pirates = self.get_highest_er_full_bet();
 
-        self.make_gambit_bets(max_ter_pirates)
+        self.make_gambit_bets_unchecked(max_ter_pirates)
     }
 
     /// Creates a Bets object that consists of winning gambit bets.
@@ -226,13 +235,13 @@ impl NeoFoodClub {
 
         match winners_binary {
             0 => None,
-            _ => Some(self.make_gambit_bets(winners_binary)),
+            _ => Some(self.make_gambit_bets_unchecked(winners_binary)),
         }
     }
 
     /// Picks a random full-arena bet and makes a gambit out of it
     pub fn make_random_gambit_bets(&self) -> Bets {
-        self.make_gambit_bets(random_full_pirates_binary())
+        self.make_gambit_bets_unchecked(random_full_pirates_binary())
     }
 
     /// Creates a Bets object that consits of "crazy" bets.

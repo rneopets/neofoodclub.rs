@@ -814,7 +814,13 @@ class NeoFoodClub:
         """
 
     def make_gambit_bets(self, pirates_binary: int) -> Bets:
-        """:class:`Bets`: Returns a gambit bet object."""
+        """:class:`Bets`: Returns a gambit bet object.
+
+        Raises
+        ------
+        ValueError
+            The binary does not select exactly one pirate per arena.
+        """
 
     def make_best_gambit_bets(self) -> Bets:
         """:class:`Bets`: Returns the best gambit bet object, based on max ter."""

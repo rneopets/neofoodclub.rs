@@ -55,3 +55,14 @@ def test_gambit_bets_subsets(
 
     assert bets.is_gambit is True
     assert all(five_bet & bet == bet for bet in bets.binaries)
+
+
+def test_gambit_bets_invalid_binary_not_one_per_arena(nfc: NeoFoodClub) -> None:
+    # 0x12380 has 5 bits set, but two in arena 3 and none in arena 5.
+    with pytest.raises(ValueError):
+        nfc.make_gambit_bets(0x12380)
+
+
+def test_gambit_bets_invalid_binary_wrong_bit_count(nfc: NeoFoodClub) -> None:
+    with pytest.raises(ValueError):
+        nfc.make_gambit_bets(0b1)

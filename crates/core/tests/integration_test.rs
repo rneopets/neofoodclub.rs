@@ -1681,7 +1681,22 @@ mod tests {
 
         let bets = nfc.make_bets_from_binaries(vec![0x1, 0x10]);
 
-        assert_eq!(bets.odds.most_likely_winner().value, 4);
+        assert_eq!(bets.odds.most_likely_winner().unwrap().value, 4);
+    }
+
+    #[test]
+    fn test_empty_bets_semantics() {
+        let nfc = make_test_nfc();
+
+        let bets = nfc.make_bets_from_binaries(vec![]);
+        assert!(bets.is_empty());
+        assert_eq!(bets.count_tenbets(), 0);
+        assert!(!bets.is_crazy());
+        assert!(bets.odds.most_likely_winner().is_none());
+
+        // a non-empty set still returns Some
+        let bets = nfc.make_bets_from_binaries(vec![0x1, 0x10]);
+        assert!(bets.odds.most_likely_winner().is_some());
     }
 
     #[test]

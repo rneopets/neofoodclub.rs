@@ -384,8 +384,8 @@ class Odds:
         """Optional[:class:`Chance`]: The bust odds."""
 
     @property
-    def most_likely_winner(self) -> Chance:
-        """:class:`Chance`: The most likely winner."""
+    def most_likely_winner(self) -> Chance | None:
+        """Optional[:class:`Chance`]: The most likely winner, or ``None`` if no payout region has a positive value (e.g. an empty bet set)."""
 
     @property
     def partial_rate(self) -> float:

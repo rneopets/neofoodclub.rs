@@ -29,14 +29,15 @@ impl Odds {
         }
     }
 
-    /// The Chance object with the highest probability.
-    pub fn most_likely_winner(&self) -> Chance {
-        *self
-            .chances
+    /// The Chance object with the highest probability among chances with a
+    /// value above 0. Returns None when no chance has a value above 0
+    /// (e.g. an empty bet set, where no payout region exists).
+    pub fn most_likely_winner(&self) -> Option<Chance> {
+        self.chances
             .iter()
             .filter(|c| c.value > 0)
             .max_by(|a, b| a.probability.total_cmp(&b.probability))
-            .expect("Chances vector should not be empty")
+            .copied()
     }
 
     /// The Chance object with the highest odds value.

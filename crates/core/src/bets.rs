@@ -74,6 +74,12 @@ impl BetAmounts {
 }
 
 /// A container for a set of bets
+///
+/// # Empty-set semantics
+/// An empty [`Bets`] (no bets at all) behaves as follows:
+/// [`Bets::is_crazy`] returns `false`, [`Bets::count_tenbets`] returns 0, and
+/// [`Odds::most_likely_winner`] returns `None`. [`Bets::is_bustproof`] keeps
+/// its existing behavior and is intentionally unchanged.
 #[derive(Debug, Clone)]
 pub struct Bets {
     pub array_indices: Vec<usize>,
@@ -352,9 +358,10 @@ impl Bets {
     }
 
     /// Returns whether or not this set is "crazy"
-    /// as in, all bets have filled arenas
+    /// as in, all bets have filled arenas.
+    /// An empty set is not crazy.
     pub fn is_crazy(&self) -> bool {
-        self.bet_binaries.iter().all(|bin| bin.count_ones() == 5)
+        !self.bet_binaries.is_empty() && self.bet_binaries.iter().all(|bin| bin.count_ones() == 5)
     }
 
     /// Returns whether or not this set is a "tenbet" set.
@@ -367,8 +374,13 @@ impl Bets {
         self.count_tenbets() > 0
     }
 
-    /// Returns the number of tenbets in this set
+    /// Returns the number of tenbets in this set.
+    /// An empty set has 0 tenbets.
     pub fn count_tenbets(&self) -> u32 {
+        if self.bet_binaries.is_empty() {
+            return 0;
+        }
+
         self.bet_binaries
             .iter()
             .fold(u32::MAX, |acc, &b| acc & b)

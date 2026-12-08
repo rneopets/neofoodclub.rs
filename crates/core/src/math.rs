@@ -113,7 +113,9 @@ pub fn binary_to_indices(binary: u32) -> [u8; 5] {
 ///
 /// The vecs are built by iterating arenas in a fixed nested order (0..5 each),
 /// so the position is determined by base-5 arithmetic on the decoded pirate indices.
-/// `binary` must be a valid non-zero bet binary.
+/// `binary` must be a valid non-zero bet binary: binary 0 has no place in the
+/// tables (no bet picks nothing in every arena), and this function is only
+/// meant for non-zero bet binaries.
 #[inline]
 pub fn binary_to_table_index(binary: u32) -> usize {
     // A zero binary decodes to all-zero pirate indices, and the trailing `- 1`

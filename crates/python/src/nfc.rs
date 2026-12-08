@@ -332,8 +332,11 @@ impl NeoFoodClub {
         Bets::from(self.inner.make_bets_from_indices(indices))
     }
 
-    fn make_bets_from_array_indices(&self, indices: Vec<usize>) -> Bets {
-        Bets::from(self.inner.make_bets_from_array_indices(indices))
+    fn make_bets_from_array_indices(&self, indices: Vec<usize>) -> PyResult<Bets> {
+        self.inner
+            .make_bets_from_array_indices(indices)
+            .map(Bets::from)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     fn get_win_units(&self, bets: &Bets) -> u32 {

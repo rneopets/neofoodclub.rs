@@ -286,6 +286,17 @@ def test_invalid_bet_hash(nfc: NeoFoodClub) -> None:
         nfc.make_bets_from_hash("faz")
 
 
+def test_bets_from_array_indices_out_of_range(nfc: NeoFoodClub) -> None:
+    # one past the end of the round tables
+    with pytest.raises(ValueError, match="out of range"):
+        nfc.make_bets_from_array_indices([3124])
+
+
+def test_bets_from_array_indices_valid(nfc: NeoFoodClub) -> None:
+    bets = nfc.make_bets_from_array_indices([0, 3123])
+    assert len(bets) == 2
+
+
 def test_invalid_amounts_hash(nfc: NeoFoodClub) -> None:
     bets = nfc.make_bets_from_hash("faa")
     with pytest.raises(ValueError, match="Invalid amounts hash"):

@@ -2,15 +2,13 @@ use pyo3::prelude::*;
 
 use crate::chance::Chance;
 
-#[pyclass]
+// The core Odds caches its payout distribution in a non-atomic OnceCell
+// (!Sync). Mark the class unsendable so pyo3 rejects cross-thread sharing at
+// runtime instead of allowing a data race, matching NeoFoodClub in nfc.rs.
+#[pyclass(unsendable)]
 pub struct Odds {
     inner: neofoodclub::odds::Odds,
 }
-
-// Safe under the GIL: pyclass methods run holding the GIL, so interior
-// OnceCell access through this class is serialized, same reasoning as the
-// `unsafe impl Sync` on `NeoFoodClub`.
-unsafe impl Sync for Odds {}
 
 impl From<neofoodclub::odds::Odds> for Odds {
     fn from(odds: neofoodclub::odds::Odds) -> Self {

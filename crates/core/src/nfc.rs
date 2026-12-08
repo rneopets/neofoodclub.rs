@@ -524,6 +524,9 @@ fn validate_round_data(round_data: &RoundData) -> Result<(), NfcError> {
 
     validate_odds_arena(&round_data.current_odds)?;
     validate_odds_arena(&round_data.opening_odds)?;
+    if let Some(custom_odds) = &round_data.custom_odds {
+        validate_odds_arena(custom_odds)?;
+    }
 
     if let Some(start) = &round_data.start {
         crate::round_data::validate_timestamp(start)?;

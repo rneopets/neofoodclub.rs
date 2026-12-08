@@ -120,6 +120,98 @@ fn test_opening_odds_out_of_range() {
 }
 
 #[test]
+fn test_custom_odds_zero() {
+    let mut data = get_base_round_data();
+    data.custom_odds = Some([
+        [1, 2, 3, 4, 5],
+        [1, 6, 7, 8, 0],
+        [1, 2, 3, 4, 5],
+        [1, 6, 7, 8, 9],
+        [1, 2, 3, 4, 5],
+    ]);
+    let result = NeoFoodClub::new(data, None, None, None);
+    assert!(result.is_err());
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("Odds must be between 2 and 13."));
+}
+
+#[test]
+fn test_custom_odds_overflow() {
+    let mut data = get_base_round_data();
+    data.custom_odds = Some([
+        [1, 2, 3, 4, 5],
+        [1, 255, 255, 255, 255],
+        [1, 2, 3, 4, 5],
+        [1, 6, 7, 8, 9],
+        [1, 2, 3, 4, 5],
+    ]);
+    let result = NeoFoodClub::new(data, None, None, None);
+    assert!(result.is_err());
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("Odds must be between 2 and 13."));
+}
+
+#[test]
+fn test_custom_odds_first_element_not_1() {
+    let mut data = get_base_round_data();
+    data.custom_odds = Some([
+        [2, 2, 3, 4, 5],
+        [1, 6, 7, 8, 9],
+        [1, 2, 3, 4, 5],
+        [1, 6, 7, 8, 9],
+        [1, 2, 3, 4, 5],
+    ]);
+    let result = NeoFoodClub::new(data, None, None, None);
+    assert!(result.is_err());
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("First integer in each arena in odds must be 1."));
+}
+
+#[test]
+fn test_valid_custom_odds() {
+    let mut data = get_base_round_data();
+    let custom_odds = [
+        [1, 2, 3, 4, 5],
+        [1, 12, 7, 8, 9],
+        [1, 2, 13, 4, 5],
+        [1, 6, 7, 11, 9],
+        [1, 2, 3, 4, 10],
+    ];
+    data.custom_odds = Some(custom_odds);
+    let nfc = NeoFoodClub::new(data, None, None, None).expect("valid custom odds");
+    assert_eq!(nfc.custom_odds(), custom_odds);
+    // calculations must work and produce finite results
+    let probs = nfc.probabilities();
+    for arena in probs.iter() {
+        for p in arena.iter() {
+            assert!(p.is_finite());
+        }
+    }
+    assert_eq!(nfc.round_dict_data().odds.len(), 3124);
+}
+
+#[test]
+fn test_custom_odds_from_json() {
+    let json = r#"{"round":9300,"pirates":[[1,2,3,4],[5,6,7,8],[9,10,11,12],[13,14,15,16],[17,18,19,20]],"currentOdds":[[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5]],"openingOdds":[[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5]],"customOdds":[[1,0,3,4,5],[1,6,7,8,9],[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5]]}"#;
+    let result = NeoFoodClub::from_json(json, None, None, None);
+    assert!(result.is_err());
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("Odds must be between 2 and 13."));
+
+    let json = r#"{"round":9300,"pirates":[[1,2,3,4],[5,6,7,8],[9,10,11,12],[13,14,15,16],[17,18,19,20]],"currentOdds":[[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5]],"openingOdds":[[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5]],"customOdds":[[1,12,13,4,5],[1,6,7,8,9],[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5]]}"#;
+    let result = NeoFoodClub::from_json(json, None, None, None);
+    assert!(result.is_ok());
+}
+
+#[test]
 fn test_invalid_food_id() {
     let mut data = get_base_round_data();
     data.foods = Some([[41; 10]; 5]);

@@ -7,6 +7,11 @@ pub struct Odds {
     inner: neofoodclub::odds::Odds,
 }
 
+// Safe under the GIL: pyclass methods run holding the GIL, so interior
+// OnceCell access through this class is serialized, same reasoning as the
+// `unsafe impl Sync` on `NeoFoodClub`.
+unsafe impl Sync for Odds {}
+
 impl From<neofoodclub::odds::Odds> for Odds {
     fn from(odds: neofoodclub::odds::Odds) -> Self {
         Odds { inner: odds }

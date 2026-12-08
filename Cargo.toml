@@ -2,6 +2,15 @@
 members = ["crates/core", "crates/python", "crates/wasm"]
 resolver = "2"
 
+[workspace.package]
+license = "MIT"
+repository = "https://github.com/rneopets/neofoodclub.rs"
+
+[workspace.dependencies]
+chrono = "0.4.43"
+chrono-tz = "0.10.4"
+serde = { version = "1.0.228", features = ["derive"] }
+
 [profile.release]
 opt-level = 3
 lto = "fat"

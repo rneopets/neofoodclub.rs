@@ -16,7 +16,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [fuzz_bets_hash, fuzz_amounts_hash]
+        target:
+          [
+            fuzz_bets_hash,
+            fuzz_amounts_hash,
+            fuzz_from_json,
+            fuzz_from_url,
+            fuzz_modifier,
+            fuzz_amounts_hash_roundtrip,
+          ]
     steps:
       - uses: actions/checkout@v7
       - name: "Install Rust toolchain"

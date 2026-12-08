@@ -540,6 +540,16 @@ fn validate_round_data(round_data: &RoundData) -> Result<(), NfcError> {
     if let Some(changes) = &round_data.changes {
         for change in changes.iter() {
             crate::round_data::validate_timestamp(&change.t)?;
+            if change.arena_index() > 4 {
+                return Err(NfcError::RoundData(
+                    "Odds change arena must be between 0 and 4.".to_string(),
+                ));
+            }
+            if !(1..=4).contains(&change.pirate_index()) {
+                return Err(NfcError::RoundData(
+                    "Odds change pirate must be between 1 and 4.".to_string(),
+                ));
+            }
         }
     }
 

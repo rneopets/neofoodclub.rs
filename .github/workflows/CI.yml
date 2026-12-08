@@ -57,6 +57,25 @@ jobs:
         working-directory: crates/wasm
         run: wasm-pack test --node
 
+  python-lint:
+    name: "Python lint"
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.3
+        with:
+          enable-cache: true
+          python-version: "3.11"
+      # Pinned to the same ruff version as .pre-commit-config.yaml so local
+      # hooks and CI cannot disagree.
+      - name: "Ruff check"
+        run: cd crates/python && uv run --with ruff==0.14.10 ruff check .
+      - name: "Ruff format"
+        run: cd crates/python && uv run --with ruff==0.14.10 ruff format --check .
+      - name: "ty"
+        run: uv run --with ty ty check --project crates/python
+
   python-tests:
     name: "Python tests"
     runs-on: ubuntu-latest

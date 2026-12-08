@@ -153,17 +153,14 @@ impl NfcEngine {
         to_js(self.inner.make_best_gambit_bets())
     }
 
-    /// `pirates_binary` must select exactly 5 pirates (one per arena) - the
-    /// core `make_gambit_bets` hard-asserts this, so we validate here first
-    /// rather than ever reaching that assert through the wasm boundary.
+    /// Errors if `pirates_binary` does not select exactly one pirate per arena.
     #[wasm_bindgen(js_name = makeGambitBets)]
     pub fn make_gambit_bets(&self, pirates_binary: u32) -> Result<JsValue, JsError> {
-        if pirates_binary.count_ones() != 5 {
-            return Err(JsError::new(
-                "pirates_binary must select exactly 5 pirates (one per arena)",
-            ));
-        }
-        to_js(self.inner.make_gambit_bets(pirates_binary))
+        let bets = self
+            .inner
+            .make_gambit_bets(pirates_binary)
+            .map_err(|e| JsError::new(&e.to_string()))?;
+        to_js(bets)
     }
 
     /// Returns `undefined` (via `null` -> caller should treat as no result)

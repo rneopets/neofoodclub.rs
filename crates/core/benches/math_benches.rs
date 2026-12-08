@@ -284,7 +284,7 @@ fn bench_make_best_gambit_bets() {
 #[divan::bench]
 fn bench_make_gambit_bets() {
     let nfc = NeoFoodClub::from_json(ROUND_DATA_JSON, Some(BET_AMOUNT), None, None).unwrap();
-    divan::black_box(nfc.make_gambit_bets(divan::black_box(0x12481)));
+    divan::black_box(nfc.make_gambit_bets(divan::black_box(0x12481)).unwrap());
 }
 
 #[divan::bench]

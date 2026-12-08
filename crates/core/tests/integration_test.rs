@@ -352,7 +352,7 @@ mod tests {
     #[test]
     fn test_is_gambit_true() {
         let nfc = make_test_nfc();
-        let bets = nfc.make_gambit_bets(0x12481);
+        let bets = nfc.make_gambit_bets(0x12481).unwrap();
 
         assert!(bets.is_gambit());
     }
@@ -648,10 +648,29 @@ mod tests {
     }
 
     #[test]
-    #[should_panic]
     fn test_make_gambit_bets_broken() {
         let nfc = make_test_nfc();
-        nfc.make_gambit_bets(0x12480);
+        // 0x12480 leaves the last arena empty, so it is not one-per-arena.
+        assert!(nfc.make_gambit_bets(0x12480).is_err());
+    }
+
+    #[test]
+    fn test_make_gambit_bets_two_in_one_arena() {
+        let nfc = make_test_nfc();
+        // 0x12380 has 5 bits set, but two in arena 3 and none in arena 5.
+        let result = nfc.make_gambit_bets(0x12380);
+        assert!(result.is_err());
+        assert!(result
+            .unwrap_err()
+            .to_string()
+            .contains("exactly one pirate per arena"));
+    }
+
+    #[test]
+    fn test_make_gambit_bets_valid() {
+        let nfc = make_test_nfc();
+        let bets = nfc.make_gambit_bets(0x12481).unwrap();
+        assert!(!bets.is_empty());
     }
 
     #[test]
@@ -2561,10 +2580,9 @@ mod panic_tests {
     }
 
     #[test]
-    #[should_panic(expected = "Pirates binary must have 5 pirates.")]
-    fn test_make_gambit_bets_panic() {
+    fn test_make_gambit_bets_wrong_bit_count() {
         let nfc = make_test_nfc();
-        let _ = nfc.make_gambit_bets(0b1);
+        assert!(nfc.make_gambit_bets(0b1).is_err());
     }
 
     #[test]

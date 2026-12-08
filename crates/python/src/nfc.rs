@@ -290,8 +290,11 @@ impl NeoFoodClub {
         self.inner.make_units_bets(units).map(Bets::from)
     }
 
-    fn make_gambit_bets(&self, pirates_binary: u32) -> Bets {
-        Bets::from(self.inner.make_gambit_bets(pirates_binary))
+    fn make_gambit_bets(&self, pirates_binary: u32) -> PyResult<Bets> {
+        self.inner
+            .make_gambit_bets(pirates_binary)
+            .map(Bets::from)
+            .map_err(|e| PyValueError::new_err(e.to_string()))
     }
 
     fn make_best_gambit_bets(&self) -> Bets {

@@ -18,3 +18,9 @@ crates/python/build/
 
 # automation/ - fetched + regenerated fresh from cdn.neofood.club/previous.jsonl on every run
 automation/output/
+
+# macOS
+.DS_Store
+
+# opencode worktrees
+.opencode/worktrees/

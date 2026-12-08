@@ -211,6 +211,48 @@ fn test_custom_odds_from_json() {
     assert!(result.is_ok());
 }
 
+fn changes_json(arena: u8, pirate: u8) -> String {
+    format!(
+        r#"{{"round":9300,"pirates":[[1,2,3,4],[5,6,7,8],[9,10,11,12],[13,14,15,16],[17,18,19,20]],"currentOdds":[[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5]],"openingOdds":[[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5]],"changes":[{{"t":"2023-05-06T00:17:30+00:00","new":7,"old":5,"arena":{arena},"pirate":{pirate}}}]}}"#
+    )
+}
+
+#[test]
+fn test_odds_change_arena_out_of_range() {
+    let result = NeoFoodClub::from_json(&changes_json(9, 3), None, None, None);
+    assert!(result.is_err());
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("Odds change arena must be between 0 and 4."));
+}
+
+#[test]
+fn test_odds_change_pirate_zero() {
+    let result = NeoFoodClub::from_json(&changes_json(1, 0), None, None, None);
+    assert!(result.is_err());
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("Odds change pirate must be between 1 and 4."));
+}
+
+#[test]
+fn test_odds_change_pirate_out_of_range() {
+    let result = NeoFoodClub::from_json(&changes_json(1, 5), None, None, None);
+    assert!(result.is_err());
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("Odds change pirate must be between 1 and 4."));
+}
+
+#[test]
+fn test_valid_odds_change() {
+    let result = NeoFoodClub::from_json(&changes_json(4, 1), None, None, None);
+    assert!(result.is_ok());
+}
+
 #[test]
 fn test_invalid_food_id() {
     let mut data = get_base_round_data();

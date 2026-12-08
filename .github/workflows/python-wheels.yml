@@ -70,11 +70,15 @@ jobs:
       matrix:
         platform:
           - target: x86_64-unknown-linux-gnu
-          # manylinux: auto picks the EOL manylinux2014 (CentOS 7) image for
-          # i686, whose yum repos on vault.centos.org no longer resolve. Use
-          # the AlmaLinux 8 image instead so dependency installs keep working.
+          # 32-bit glibc dispatches sockets through socketcall(2), which the
+          # Docker seccomp profile on ubuntu-26.04 runners blocks, breaking all
+          # networking (DNS) in i686 containers. Unconfine seccomp until the
+          # runner image ships Docker with the socketcall fix (Docker >= 29.4.3,
+          # actions/runner-images#14790). Also pin manylinux 2.28 (AlmaLinux 8)
+          # since manylinux: auto picks the EOL CentOS 7 image for i686.
           - target: i686-unknown-linux-gnu
             manylinux: "2_28"
+            maturin_docker_options: --security-opt seccomp=unconfined
           - target: aarch64-unknown-linux-gnu
             maturin_docker_options: -e JEMALLOC_SYS_WITH_LG_PAGE=16
           - target: armv7-unknown-linux-gnueabihf

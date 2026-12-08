@@ -10,6 +10,7 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
+chrono = "0.4.43"
 libfuzzer-sys = "0.4"
 neofoodclub = { path = "../crates/core" }
 
@@ -23,6 +24,34 @@ bench = false
 [[bin]]
 name = "fuzz_amounts_hash"
 path = "fuzz_targets/fuzz_amounts_hash.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_from_json"
+path = "fuzz_targets/fuzz_from_json.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_from_url"
+path = "fuzz_targets/fuzz_from_url.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_modifier"
+path = "fuzz_targets/fuzz_modifier.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_amounts_hash_roundtrip"
+path = "fuzz_targets/fuzz_amounts_hash_roundtrip.rs"
 test = false
 doc = false
 bench = false

@@ -10,12 +10,13 @@ use crate::{
     pirates::Pirate,
 };
 
-#[pyclass]
+// The inner core type contains non-atomic OnceCell caches (!Sync). Mark the
+// class unsendable so pyo3 rejects cross-thread sharing at runtime instead of
+// allowing a data race on free-threaded CPython.
+#[pyclass(unsendable)]
 pub struct NeoFoodClub {
     pub inner: neofoodclub::nfc::NeoFoodClub,
 }
-
-unsafe impl Sync for NeoFoodClub {}
 
 fn convert_probability_model_int_to_enum(
     probability_model: Option<u8>,

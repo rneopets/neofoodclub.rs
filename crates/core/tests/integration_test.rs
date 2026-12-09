@@ -2165,6 +2165,39 @@ mod tests {
     }
 
     #[test]
+    fn test_with_modifier_transactional_on_failure() {
+        // Round data whose start falls on 2023-03-12, the US/Pacific DST
+        // spring-forward day, where 02:30 local time does not exist.
+        const DST_ROUND_DATA_JSON: &str = r#"{"round":9300,"pirates":[[1,2,3,4],[5,6,7,8],[9,10,11,12],[13,14,15,16],[17,18,19,20]],"currentOdds":[[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5]],"openingOdds":[[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5],[1,6,7,8,9],[1,2,3,4,5]],"start":"2023-03-12T11:00:00+00:00","changes":[{"t":"2023-03-13T00:17:30+00:00","new":7,"old":5,"arena":1,"pirate":3}]}"#;
+
+        let mut nfc = NeoFoodClub::from_json(DST_ROUND_DATA_JSON, Some(BET_AMOUNT), None, None)
+            .expect("valid test JSON");
+
+        // Prime the caches and record pre-call state.
+        let probs_before = nfc.probabilities();
+        let tables_before = nfc.round_dict_data().clone();
+        let modified_before = nfc.modified();
+        let modifier_before = nfc.modifier.clone();
+
+        let bad_modifier = Modifier::new(
+            ModifierFlags::EMPTY.bits(),
+            None,
+            Some(NaiveTime::from_hms_opt(2, 30, 0).unwrap()),
+        )
+        .unwrap();
+
+        assert!(nfc.with_modifier(bad_modifier).is_err());
+
+        // The failed call must leave the object completely unchanged.
+        assert_eq!(nfc.modifier, modifier_before);
+        assert_eq!(nfc.modified(), modified_before);
+        assert_eq!(nfc.probabilities(), probs_before);
+        assert_eq!(nfc.round_dict_data().odds, tables_before.odds);
+        assert_eq!(nfc.round_dict_data().maxbets, tables_before.maxbets);
+        assert_eq!(nfc.round_dict_data().bins, tables_before.bins);
+    }
+
+    #[test]
     fn test_clear_caches() {
         let mut nfc = make_test_nfc();
 

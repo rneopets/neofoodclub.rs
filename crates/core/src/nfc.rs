@@ -178,9 +178,20 @@ impl NeoFoodClub {
 
     /// changes the modifier of this NeoFoodClub object
     /// if the modifier is different enough, we clear the caches
+    ///
+    /// If applying the modifier fails (e.g. a custom time that is ambiguous or
+    /// nonexistent due to a DST transition), this object is left untouched.
     pub fn with_modifier(&mut self, modifier: Modifier) -> Result<&mut Self, NfcError> {
         let current_modifier = &self.modifier;
 
+        // Apply the modifier to a scratch copy of the round data first, so a
+        // failure leaves this object's state untouched.
+        let mut scratch_round_data = self.round_data.clone();
+        scratch_round_data.custom_odds = None;
+        modifier.apply(&mut scratch_round_data)?;
+
+        // The cache-invalidation decisions below compare the old modifier
+        // against the new one, so they must run against the old state.
         if self.modified()
             || (current_modifier.custom_odds != modifier.custom_odds
                 || current_modifier.custom_time != modifier.custom_time
@@ -196,10 +207,8 @@ impl NeoFoodClub {
             self.clear_ranking_caches();
         }
 
-        self.round_data.custom_odds = None;
-
         self.modifier = modifier;
-        self.modifier.apply(&mut self.round_data)?;
+        self.round_data = scratch_round_data;
         Ok(self)
     }
 
@@ -540,6 +549,16 @@ fn validate_round_data(round_data: &RoundData) -> Result<(), NfcError> {
     if let Some(changes) = &round_data.changes {
         for change in changes.iter() {
             crate::round_data::validate_timestamp(&change.t)?;
+            if change.arena_index() > 4 {
+                return Err(NfcError::RoundData(
+                    "Odds change arena must be between 0 and 4.".to_string(),
+                ));
+            }
+            if !(1..=4).contains(&change.pirate_index()) {
+                return Err(NfcError::RoundData(
+                    "Odds change pirate must be between 1 and 4.".to_string(),
+                ));
+            }
         }
     }
 

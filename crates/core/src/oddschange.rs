@@ -28,13 +28,26 @@ impl OddsChange {
     }
 
     /// Returns the pirate ID associated with the change.
+    ///
+    /// Panics if the arena/pirate indices are out of range, which can only happen
+    /// for a `RoundData` that was deserialized but never validated (the public
+    /// `NeoFoodClub::new`/`from_json`/`from_url` constructors validate indices).
     pub fn pirate_id(&self, nfc: &NeoFoodClub) -> usize {
-        nfc.pirates()[self.arena_index()][self.pirate_index() - 1] as usize
+        let pirates = nfc.pirates();
+        let pirate = pirates
+            .get(self.arena_index())
+            .and_then(|arena| arena.get(self.pirate_index().checked_sub(1)?))
+            .expect("Odds change arena/pirate index out of range: RoundData was not validated");
+        *pirate as usize
     }
 
     /// Returns the name of the arena associated with the change.
+    ///
+    /// Panics if the arena index is out of range; see [`OddsChange::pirate_id`].
     pub fn arena(&self) -> &str {
-        ARENA_NAMES[self.arena as usize]
+        ARENA_NAMES
+            .get(self.arena as usize)
+            .expect("Odds change arena index out of range: RoundData was not validated")
     }
 
     /// Returns the index of the pirate associated with the change.

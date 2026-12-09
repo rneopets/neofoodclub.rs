@@ -3,7 +3,10 @@ use pyo3::prelude::*;
 
 use crate::{nfc::NeoFoodClub, odds::Odds};
 
-#[pyclass]
+// The core Odds caches its payout distribution in a non-atomic OnceCell
+// (!Sync). Mark the class unsendable so pyo3 rejects cross-thread sharing at
+// runtime instead of allowing a data race, matching NeoFoodClub in nfc.rs.
+#[pyclass(unsendable)]
 pub struct Bets {
     pub inner: neofoodclub::bets::Bets,
 }

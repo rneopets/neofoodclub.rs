@@ -143,6 +143,10 @@ impl NeoFoodClub {
     }
 
     /// Clear our lazy-loaded caches.
+    ///
+    /// This is a pure cache invalidation: any custom odds derived from the
+    /// modifier (opening odds, custom time, custom odds overrides) are
+    /// preserved, since the modifier is re-derived from the caches on demand.
     pub fn clear_caches(&mut self) {
         self.arenas = OnceCell::new();
         self.stds = OnceCell::new();
@@ -150,7 +154,6 @@ impl NeoFoodClub {
         self.clear_ranking_caches();
         self.sorted_odds_indices = OnceCell::new();
         self.sorted_probs_indices = OnceCell::new();
-        self.round_data.custom_odds = None;
     }
 
     /// Clear every lazy-loaded cache that depends on odds/time, but leave

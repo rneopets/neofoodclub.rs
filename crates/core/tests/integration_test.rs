@@ -2216,6 +2216,27 @@ mod tests {
     }
 
     #[test]
+    fn test_clear_caches_keeps_modifier_custom_odds() {
+        // Build an object whose current odds differ from opening odds, with the
+        // OPENING_ODDS modifier so custom_odds() resolves to the opening odds.
+        let modifier = Modifier::new(ModifierFlags::OPENING_ODDS.bits(), None, None).unwrap();
+        let mut nfc = make_test_nfc_with_modifier(modifier);
+
+        assert_eq!(nfc.custom_odds(), nfc.opening_odds());
+        assert_ne!(nfc.custom_odds(), *nfc.current_odds());
+
+        let tables_before = nfc.round_dict_data().clone();
+
+        nfc.clear_caches();
+
+        // The modifier-derived custom odds must survive a cache clear.
+        assert_eq!(nfc.custom_odds(), nfc.opening_odds());
+        assert_eq!(nfc.round_dict_data().odds, tables_before.odds);
+        assert_eq!(nfc.round_dict_data().maxbets, tables_before.maxbets);
+        assert_eq!(nfc.round_dict_data().bins, tables_before.bins);
+    }
+
+    #[test]
     fn test_mer_and_gmer_not_equal() {
         let mut nfc = make_test_nfc();
 

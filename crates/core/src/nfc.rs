@@ -23,7 +23,16 @@ struct UrlAllDataParams<'a> {
     #[serde(rename = "currentOdds")]
     current_odds: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
+    foods: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     winners: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changes: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    start: Option<&'a str>,
+    #[serde(rename = "lastChange")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_change: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     timestamp: Option<&'a str>,
 }
@@ -237,7 +246,8 @@ impl NeoFoodClub {
         let (base, query) = url.split_once('#').ok_or(NfcError::InvalidUrl)?;
 
         let use_modifier = modifier.unwrap_or_default();
-        let cc_perk = base.ends_with("/15/") || use_modifier.is_charity_corner();
+        let cc_perk =
+            base.trim_end_matches('/').ends_with("/15") || use_modifier.is_charity_corner();
         let new_modifier = Modifier::new(
             use_modifier.value
                 | if cc_perk {
@@ -262,7 +272,7 @@ impl NeoFoodClub {
             custom_odds: None,
             winners: temp.winners.map(|x| serde_json::from_str(&x)).transpose()?,
             timestamp: temp.timestamp,
-            changes: None,
+            changes: temp.changes.map(|x| serde_json::from_str(&x)).transpose()?,
             last_change: temp.last_change,
         };
 
@@ -478,17 +488,34 @@ impl NeoFoodClub {
                 .expect("Failed to serialize openingOdds.");
             let current_odds = serde_json::to_string(&self.round_data.current_odds)
                 .expect("Failed to serialize currentOdds.");
+            let foods = self
+                .round_data
+                .foods
+                .map(|foods| serde_json::to_string(&foods))
+                .transpose()
+                .expect("Failed to serialize foods.");
             let winners = if self.is_over() {
                 Some(serde_json::to_string(&self.winners()).expect("Failed to serialize winners."))
             } else {
                 None
             };
+            let changes = self
+                .round_data
+                .changes
+                .as_ref()
+                .map(serde_json::to_string)
+                .transpose()
+                .expect("Failed to serialize changes.");
 
             let params = UrlAllDataParams {
                 pirates: &pirates,
                 opening_odds: &opening_odds,
                 current_odds: &current_odds,
+                foods: foods.as_deref(),
                 winners: winners.as_deref(),
+                changes: changes.as_deref(),
+                start: self.start().as_ref().map(|s| s.as_str()),
+                last_change: self.last_change().as_ref().map(|s| s.as_str()),
                 timestamp: self.timestamp().as_ref().map(|s| s.as_str()),
             };
 

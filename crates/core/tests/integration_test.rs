@@ -1459,6 +1459,66 @@ mod tests {
     }
 
     #[test]
+    fn test_make_url_all_data_round_trip() {
+        let nfc = make_test_nfc();
+
+        let bets = nfc.make_bustproof_bets().unwrap();
+
+        let url = nfc.make_url(Some(&bets), true, true);
+
+        let restored = NeoFoodClub::from_url(&url, None, None, None).expect("valid round-trip URL");
+
+        assert_eq!(restored.round(), nfc.round());
+        assert_eq!(restored.foods(), nfc.foods());
+        assert_eq!(restored.winners(), nfc.winners());
+        assert_eq!(restored.timestamp(), nfc.timestamp());
+        assert_eq!(restored.start(), nfc.start());
+        assert_eq!(restored.last_change(), nfc.last_change());
+
+        let changes = restored.changes().as_ref().expect("changes preserved");
+        let original = nfc.changes().as_ref().expect("fixture has changes");
+        assert_eq!(changes.len(), original.len());
+        for (restored_change, original_change) in changes.iter().zip(original.iter()) {
+            assert_eq!(restored_change.t, original_change.t);
+            assert_eq!(restored_change.new, original_change.new);
+            assert_eq!(restored_change.old, original_change.old);
+            assert_eq!(restored_change.arena_index(), original_change.arena_index());
+            assert_eq!(
+                restored_change.pirate_index(),
+                original_change.pirate_index()
+            );
+        }
+    }
+
+    #[test]
+    fn test_from_url_cc_perk_without_trailing_slash() {
+        // build CC URLs by hand: ROUND_DATA_URL starts with "/#", so dropping
+        // the leading "/#" lets us test "/15" with and without a trailing slash
+        let round_params = &ROUND_DATA_URL[2..];
+        let url_no_slash = format!("https://neofood.club/15#{round_params}");
+        let url_with_slash = format!("https://neofood.club/15/#{round_params}");
+
+        let nfc = NeoFoodClub::from_url(&url_no_slash, None, None, None).expect("valid URL");
+        assert!(nfc.modifier.is_charity_corner());
+        assert_eq!(nfc.max_amount_of_bets(), 15);
+
+        let nfc = NeoFoodClub::from_url(&url_with_slash, None, None, None).expect("valid URL");
+        assert!(nfc.modifier.is_charity_corner());
+        assert_eq!(nfc.max_amount_of_bets(), 15);
+
+        // a plain URL gets no perk
+        let nfc = NeoFoodClub::from_url(
+            format!("https://neofood.club/#{round_params}").as_str(),
+            None,
+            None,
+            None,
+        )
+        .expect("valid URL");
+        assert!(!nfc.modifier.is_charity_corner());
+        assert_eq!(nfc.max_amount_of_bets(), 10);
+    }
+
+    #[test]
     fn test_make_url_all_data_no_bets() {
         let nfc = make_test_nfc();
 

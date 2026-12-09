@@ -39,6 +39,7 @@ pub(crate) struct RoundDataRaw {
     pub(crate) current_odds: String,
     pub(crate) winners: Option<String>,
     pub(crate) timestamp: Option<String>,
+    pub(crate) changes: Option<String>,
     #[serde(rename = "lastChange")]
     pub(crate) last_change: Option<String>,
 }

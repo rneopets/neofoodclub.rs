@@ -850,7 +850,13 @@ class NeoFoodClub:
         """:class:`Bets`: Returns a bet object from a sequence of bet indices."""
 
     def make_bets_from_array_indices(self, array_indices: Sequence[int]) -> Bets:
-        """:class:`Bets`: Returns a bet object from a sequence of RoundData array indices."""
+        """:class:`Bets`: Returns a bet object from a sequence of RoundData array indices.
+
+        Raises
+        ------
+        ValueError
+            An index is out of range for the round tables.
+        """
 
     def get_win_units(self, bets: Bets) -> int:
         """:class:`int`: Returns the amount of units won from the provided bets."""

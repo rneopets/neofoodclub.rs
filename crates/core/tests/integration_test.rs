@@ -1606,9 +1606,24 @@ mod tests {
     fn test_imake_bets_from_array_indices() {
         let nfc = NeoFoodClub::from_json(ROUND_DATA_JSON, None, None, None).expect("valid JSON");
 
-        let bets = nfc.make_bets_from_array_indices(vec![1, 2, 3, 4, 5, 6]);
+        let bets = nfc
+            .make_bets_from_array_indices(vec![1, 2, 3, 4, 5, 6])
+            .unwrap();
 
         assert_eq!(bets.len(), 6);
+    }
+
+    #[test]
+    fn test_make_bets_from_array_indices_out_of_range() {
+        let nfc = NeoFoodClub::from_json(ROUND_DATA_JSON, None, None, None).expect("valid JSON");
+
+        // valid indices, including the last one
+        assert!(nfc.make_bets_from_array_indices(vec![0, 3123]).is_ok());
+
+        // one past the end
+        let result = nfc.make_bets_from_array_indices(vec![3124]);
+        assert!(result.is_err());
+        assert!(result.unwrap_err().to_string().contains("3124"));
     }
 
     #[test]

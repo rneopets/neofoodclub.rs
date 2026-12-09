@@ -437,15 +437,29 @@ impl NeoFoodClub {
     /// Creates a Bets object from a vector of indices.
     /// Unlike the other usages of indices, this one uses the index of our RoundData struct.
     /// For when we do the sorting in Python.
-    pub fn make_bets_from_array_indices(&self, array_indices: Vec<usize>) -> Bets {
+    /// Returns an error if any index is out of range for the round tables.
+    pub fn make_bets_from_array_indices(
+        &self,
+        array_indices: Vec<usize>,
+    ) -> Result<Bets, NfcError> {
         let data = self.round_dict_data();
+
+        for &index in &array_indices {
+            if index >= data.bins.len() {
+                return Err(NfcError::InvalidBet(format!(
+                    "Bet index {index} is out of range. Indices must be between 0 and {}.",
+                    data.bins.len() - 1
+                )));
+            }
+        }
+
         let binaries = array_indices.iter().map(|&i| data.bins[i]).collect();
 
         let mut bets = Bets::from_binaries(self, binaries);
 
         bets.fill_bet_amounts(self);
 
-        bets
+        Ok(bets)
     }
 }
 

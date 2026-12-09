@@ -84,8 +84,19 @@ pub struct Bets {
 
 impl Bets {
     /// Creates a new Bets struct from a list of indices (without bet amounts)
+    ///
+    /// # Panics
+    /// Panics in debug builds if any index is out of range for the round
+    /// tables. Callers must pass validated indices; public entry points
+    /// validate before constructing.
     pub fn new(nfc: &NeoFoodClub, indices: Vec<usize>) -> Self {
         let data = nfc.round_dict_data();
+
+        debug_assert!(
+            indices.iter().all(|&i| i < data.bins.len()),
+            "Bets::new called with an out-of-range index"
+        );
+
         let bet_binaries = indices.iter().map(|&i| data.bins[i]).collect();
 
         let odds = Odds::new(nfc, &indices);

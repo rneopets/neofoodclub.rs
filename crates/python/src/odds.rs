@@ -26,8 +26,8 @@ impl Odds {
     }
 
     #[getter]
-    fn most_likely_winner(&self) -> Chance {
-        Chance::from(self.inner.most_likely_winner())
+    fn most_likely_winner(&self) -> Option<Chance> {
+        self.inner.most_likely_winner().map(Chance::from)
     }
 
     #[getter]

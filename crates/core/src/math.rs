@@ -123,14 +123,19 @@ pub fn binary_to_indices(binary: u32) -> [u8; 5] {
 /// so the position is determined by base-5 arithmetic on the decoded pirate indices.
 /// `binary` must be a valid non-zero bet binary: binary 0 has no place in the
 /// tables (no bet picks nothing in every arena), and this function is only
-/// meant for non-zero bet binaries.
+/// meant for non-zero bet binaries. A zero binary panics in all build profiles.
 #[inline]
 pub fn binary_to_table_index(binary: u32) -> usize {
     // A zero binary decodes to all-zero pirate indices, and the trailing `- 1`
     // below would underflow (usize). Valid bet binaries are always non-zero.
     debug_assert_ne!(binary, 0, "binary_to_table_index called with a zero binary");
     let [a, b, c, d, e] = binary_to_indices(binary);
-    a as usize * 625 + b as usize * 125 + c as usize * 25 + d as usize * 5 + e as usize - 1
+    let base5 = a as usize * 625 + b as usize * 125 + c as usize * 25 + d as usize * 5 + e as usize;
+    // checked_sub keeps the panic in release builds too, instead of wrapping
+    // to usize::MAX and failing far from here.
+    base5
+        .checked_sub(1)
+        .expect("binary_to_table_index called with a zero binary")
 }
 
 #[inline]
@@ -699,6 +704,12 @@ mod tests {
     #[test]
     fn binary_to_indices_accepts_20_bit_binary() {
         assert_eq!(binary_to_indices(0xFFFFF), [4, 4, 4, 4, 4]);
+    }
+
+    #[test]
+    #[should_panic(expected = "zero binary")]
+    fn binary_to_table_index_panics_on_zero_binary() {
+        binary_to_table_index(0);
     }
 
     #[test]

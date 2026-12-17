@@ -53,6 +53,8 @@ pub fn pirate_bit(index: u8, arena: u8) -> u32 {
     // `index` is a 1-based pirate slot (0 = "no pirate", 1..=4 = the four pirates).
     // An out-of-range index would silently land in a neighboring arena, so fail fast.
     debug_assert!(index <= 4, "pirate_bit index out of range: {index}");
+    // An arena of 5 or more would alias into a lower arena through the `& 31` shift mask.
+    debug_assert!(arena < 5, "pirate_bit arena out of range: {arena}");
     let mask = (index != 0) as u32 * u32::MAX;
     let shift = (index.wrapping_sub(1) as u32 + arena as u32 * 4) & 31;
     (0x80000u32 >> shift) & mask
@@ -100,6 +102,12 @@ const NIBBLE_TO_INDEX: [u8; 16] = [0, 4, 3, 4, 2, 4, 3, 4, 1, 4, 3, 4, 2, 4, 3, 
 /// ```
 #[inline]
 pub fn binary_to_indices(binary: u32) -> [u8; 5] {
+    // Only the low 20 bits (five arena nibbles) are decoded; higher bits are ignored.
+    debug_assert_eq!(
+        binary >> 20,
+        0,
+        "binary_to_indices called with bits above bit 20 set"
+    );
     [
         NIBBLE_TO_INDEX[((binary >> 16) & 0xF) as usize],
         NIBBLE_TO_INDEX[((binary >> 12) & 0xF) as usize],
@@ -374,6 +382,12 @@ pub fn bets_hash_to_bet_binaries(bets_hash: &str) -> Result<Vec<u32>, NfcError> 
 /// ```
 #[inline]
 pub fn bet_indices_to_bets_hash(bets_indices: Vec<[u8; 5]>) -> String {
+    // Only indices 0 to 4 have a code; anything above encodes to a character past 'y',
+    // producing an invalid bets hash.
+    debug_assert!(
+        bets_indices.iter().flatten().all(|&i| i <= 4),
+        "bet_indices_to_bets_hash called with a pirate index above 4"
+    );
     let len = bets_indices.len();
 
     bets_indices
@@ -450,6 +464,12 @@ fn region_probability(binary: u32, probabilities: &[[f64; 5]; 5]) -> f64 {
 /// `HashMap<K, V, H>` conversions are generic over the hasher, so downstream consumers
 /// (including the Python binding) can accept this directly without a SipHash re-hash.
 pub fn build_payout_regions(bets: &[[u8; 5]], bet_odds: &[u32]) -> HashMap<u32, u32> {
+    // `zip` below silently truncates on a length mismatch, dropping bets or odds.
+    debug_assert_eq!(
+        bets.len(),
+        bet_odds.len(),
+        "bets and bet_odds length mismatch"
+    );
     // identical bets share a mask, so merge them and sum their odds
     let mut odds_by_mask: HashMap<u32, u32> =
         HashMap::with_capacity_and_hasher(bets.len(), Default::default());
@@ -507,6 +527,15 @@ pub struct RoundTables {
 
 /// Builds [`RoundTables`] from each arena's win probabilities (`stds`) and pirate odds.
 pub fn build_round_tables(stds: [[f64; 5]; 5], odds: [[u8; 5]; 5]) -> RoundTables {
+    // `total_odds` is the product of five odds accumulated in u32, and unvalidated values
+    // (e.g. 255s) overflow it; a zero odds would also panic on `div_ceil`. This range matches
+    // the bounds `validate_odds_arena` in nfc.rs enforces on all in-repo callers.
+    debug_assert!(
+        odds.iter().flatten().all(|&o| (1..=13).contains(&o)),
+        "build_round_tables called with an odds value outside 1..=13; \
+         this prevents u32 overflow of the per-bet odds product and matches \
+         validate_odds_arena"
+    );
     let mut bins: Vec<u32> = Vec::with_capacity(3124);
     let mut probs: Vec<f64> = Vec::with_capacity(3124);
     let mut odds_vec: Vec<u32> = Vec::with_capacity(3124);
@@ -648,6 +677,53 @@ mod tests {
             assert!(hits.next().is_none(), "outcome covered by multiple regions");
             assert_eq!(payout, expected, "outcome {winners:?}");
         }
+    }
+
+    #[test]
+    #[should_panic]
+    fn pirate_bit_panics_on_arena_above_4() {
+        pirate_bit(1, 5);
+    }
+
+    #[test]
+    fn pirate_bit_accepts_arena_4() {
+        assert_eq!(pirate_bit(1, 4), 0x8);
+    }
+
+    #[test]
+    #[should_panic]
+    fn binary_to_indices_panics_above_20_bits() {
+        binary_to_indices(1 << 20);
+    }
+
+    #[test]
+    fn binary_to_indices_accepts_20_bit_binary() {
+        assert_eq!(binary_to_indices(0xFFFFF), [4, 4, 4, 4, 4]);
+    }
+
+    #[test]
+    #[should_panic]
+    fn bet_indices_to_bets_hash_panics_on_pirate_index_above_4() {
+        bet_indices_to_bets_hash(vec![[5, 0, 0, 0, 0]]);
+    }
+
+    #[test]
+    #[should_panic]
+    fn build_payout_regions_panics_on_length_mismatch() {
+        build_payout_regions(&[[1, 0, 0, 0, 0]], &[]);
+    }
+
+    #[test]
+    #[should_panic]
+    fn build_round_tables_panics_on_odds_above_13() {
+        let odds = [
+            [1, 1, 1, 1, 1],
+            [1, 1, 1, 1, 1],
+            [1, 1, 14, 1, 1],
+            [1, 1, 1, 1, 1],
+            [1, 1, 1, 1, 1],
+        ];
+        build_round_tables([[0.0; 5]; 5], odds);
     }
 
     #[test]

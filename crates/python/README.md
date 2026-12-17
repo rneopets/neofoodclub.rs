@@ -12,7 +12,7 @@ workspace.
 
 ## Installing
 
-**Python 3.15 or higher is required**
+**Python 3.11 or higher is required**
 
 ```sh
 pip install neofoodclub

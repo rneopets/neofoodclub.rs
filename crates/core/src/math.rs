@@ -360,9 +360,9 @@ pub fn bet_amounts_to_amounts_hash(bet_amounts: &[Option<u32>]) -> Result<String
         }
     }
 
-    // SAFETY: every byte written is a letter_index offset from b'a' or b'A',
-    // both of which are ASCII; the result vec contains only valid UTF-8.
-    Ok(unsafe { String::from_utf8_unchecked(result) })
+    // Every byte written is a letter offset from b'a' or b'A', so the bytes
+    // are ASCII by construction and the checked conversion cannot fail in practice.
+    Ok(String::from_utf8(result).expect("amounts hash bytes are ASCII letters by construction"))
 }
 
 /// Returns the bet amounts from a given bet amounts hash.

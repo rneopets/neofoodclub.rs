@@ -718,6 +718,50 @@ mod tests {
         );
     }
 
+    #[test]
+    fn bets_hash_to_bet_indices_filters_zero_chunks() {
+        // Chars decode to base-5 digit pairs; a complete chunk of all zeros is dropped.
+        assert_eq!(
+            bets_hash_to_bet_indices("aaaaa").unwrap(),
+            Vec::<[u8; 5]>::new()
+        );
+        assert_eq!(
+            bets_hash_to_bet_indices("faafaafaafaafaafaa").unwrap(),
+            [
+                [1, 0, 0, 0, 0],
+                [0, 1, 0, 0, 0],
+                [0, 0, 1, 0, 0],
+                [0, 0, 0, 1, 0],
+                [0, 0, 0, 0, 1],
+                [1, 0, 0, 0, 0]
+            ]
+        );
+    }
+
+    #[test]
+    fn bets_hash_to_bet_indices_keeps_nonzero_partial_chunk() {
+        // An odd-length hash leaves a zero-padded partial chunk: kept when non-zero...
+        assert_eq!(bets_hash_to_bet_indices("f").unwrap(), [[1, 0, 0, 0, 0]]);
+        // ...and dropped when it decodes to all zeros.
+        assert_eq!(bets_hash_to_bet_indices("faa").unwrap(), [[1, 0, 0, 0, 0]]);
+        assert_eq!(bets_hash_to_bet_indices("").unwrap(), Vec::<[u8; 5]>::new());
+    }
+
+    #[test]
+    fn bets_hash_to_bet_count_matches_decoded_chunk_count() {
+        assert_eq!(bets_hash_to_bet_count("").unwrap(), 0);
+        assert_eq!(bets_hash_to_bet_count("aaaaa").unwrap(), 0);
+        // Odd-length hash with a non-zero partial chunk counts it...
+        assert_eq!(bets_hash_to_bet_count("f").unwrap(), 1);
+        // ...while a zero partial chunk does not.
+        assert_eq!(bets_hash_to_bet_count("faa").unwrap(), 1);
+        assert_eq!(bets_hash_to_bet_count("faafaafaafaafaafaa").unwrap(), 6);
+        assert_eq!(
+            bets_hash_to_bet_count("jmbcoemycobmbhofmdcoamyck").unwrap(),
+            10
+        );
+    }
+
     /// Brute-force oracle: for every one of the 4^5 winning outcomes, the payout is the sum of
     /// the odds of every bet that accepts it. Each outcome must land in exactly one region, and
     /// that region's payout must match.

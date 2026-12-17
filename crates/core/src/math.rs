@@ -868,4 +868,137 @@ mod tests {
             assert_matches_brute_force(&bets, &odds);
         }
     }
+
+    #[test]
+    fn bets_hash_roundtrip_indices() {
+        // small deterministic LCG so failures are reproducible without a rand dependency
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move |modulus: u64| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) % modulus
+        };
+        for _ in 0..100 {
+            let count = next(12) as usize + 1;
+            let mut indices: Vec<[u8; 5]> = (0..count)
+                .map(|_| std::array::from_fn(|_| next(5) as u8))
+                .collect();
+            // the decode pipeline drops all-zero chunks by design, so an all-zero
+            // bet would not survive the roundtrip; pick one pirate for it instead
+            for bet in &mut indices {
+                if *bet == [0; 5] {
+                    bet[0] = 1;
+                }
+            }
+            let hash = bet_indices_to_bets_hash(indices.clone());
+            let decoded = bets_hash_to_bet_indices(&hash).unwrap();
+            assert_eq!(decoded, indices, "hash {hash}");
+        }
+    }
+
+    #[test]
+    fn round_tables_index_invariant() {
+        let stds = [
+            [1.0, 0.25, 0.25, 0.25, 0.25],
+            [1.0, 0.25, 0.25, 0.25, 0.25],
+            [1.0, 0.25, 0.25, 0.25, 0.25],
+            [1.0, 0.25, 0.25, 0.25, 0.25],
+            [1.0, 0.25, 0.25, 0.25, 0.25],
+        ];
+        let odds = [
+            [1, 2, 3, 4, 5],
+            [1, 2, 3, 4, 5],
+            [1, 2, 3, 4, 5],
+            [1, 2, 3, 4, 5],
+            [1, 2, 3, 4, 5],
+        ];
+        let tables = build_round_tables(stds, odds);
+
+        // one entry per non-zero combination of pirate indices
+        assert_eq!(tables.bins.len(), 3124);
+        assert_eq!(tables.probs.len(), 3124);
+        assert_eq!(tables.odds.len(), 3124);
+        assert_eq!(tables.ers.len(), 3124);
+        assert_eq!(tables.maxbets.len(), 3124);
+
+        // the nested-loop push order matches binary_to_table_index for every
+        // combination, so each vec can be looked up by its bet's binary
+        for a in 0..=4u8 {
+            for b in 0..=4u8 {
+                for c in 0..=4u8 {
+                    for d in 0..=4u8 {
+                        for e in 0..=4u8 {
+                            if (a | b | c | d | e) == 0 {
+                                continue;
+                            }
+                            let binary = indices_to_binary([a, b, c, d, e]);
+                            assert_eq!(tables.bins[binary_to_table_index(binary)], binary);
+                        }
+                    }
+                }
+            }
+        }
+
+        // end-to-end spot check of one entry: the odds are the product of the
+        // picked pirates' odds, the probability the product of their stds, the
+        // maxbet the largest amount that still fits in 1_000_000, and the
+        // expected return probability times odds
+        let combo = [1u8, 2, 3, 4, 1];
+        let idx = binary_to_table_index(indices_to_binary(combo));
+        let expected_odds: u32 = combo
+            .iter()
+            .enumerate()
+            .map(|(arena, &index)| odds[arena][index as usize] as u32)
+            .product();
+        let expected_prob: f64 = combo
+            .iter()
+            .enumerate()
+            .map(|(arena, &index)| stds[arena][index as usize])
+            .product();
+        assert_eq!(tables.odds[idx], expected_odds);
+        assert!((tables.probs[idx] - expected_prob).abs() < 1e-15);
+        assert_eq!(tables.maxbets[idx], 1_000_000u32.div_ceil(expected_odds));
+        assert!((tables.ers[idx] - expected_prob * expected_odds as f64).abs() < 1e-15);
+    }
+
+    #[test]
+    fn build_chances_probabilities_sum_to_one() {
+        let bets = [[1u8, 4, 2, 2, 0], [1, 0, 2, 2, 4], [0, 4, 2, 2, 4]];
+        let bet_odds = [13u32, 26, 52];
+        let probabilities = [
+            [1.0, 0.25, 0.25, 0.25, 0.25],
+            [1.0, 0.25, 0.25, 0.25, 0.25],
+            [1.0, 0.25, 0.25, 0.25, 0.25],
+            [1.0, 0.25, 0.25, 0.25, 0.25],
+            [1.0, 0.25, 0.25, 0.25, 0.25],
+        ];
+        let chances = build_chances(&bets, &bet_odds, probabilities);
+        assert!(!chances.is_empty());
+
+        // rows are sorted by payout value and cumulative never decreases
+        for pair in chances.windows(2) {
+            assert!(pair[1].value >= pair[0].value);
+            assert!(pair[1].cumulative >= pair[0].cumulative);
+        }
+
+        // the regions partition the outcome space, so probabilities sum to 1
+        let total: f64 = chances.iter().map(|c| c.probability).sum();
+        assert!((total - 1.0).abs() < 1e-9);
+
+        // tail is 1 - cumulative before the row is added, so it stays within
+        // [0, 1] and equals 1 - (cumulative - probability) for every row
+        for c in &chances {
+            assert!((0.0..=1.0).contains(&c.tail));
+            let cumulative_before = c.cumulative - c.probability;
+            assert!((c.tail - (1.0 - cumulative_before)).abs() < 1e-9);
+        }
+
+        // the largest payout value is not the whole outcome space, so the last
+        // tail is not ~0; it is the probability mass beyond the second-largest
+        // value, which equals the last row's own probability since the rows sum
+        // to 1
+        let last = *chances.last().unwrap();
+        assert!((last.tail - last.probability).abs() < 1e-9);
+    }
 }

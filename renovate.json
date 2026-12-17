@@ -8,6 +8,13 @@
       "matchManagers": ["pep621"],
       "matchFileNames": ["crates/python/pyproject.toml"],
       "rangeStrategy": "bump"
+    },
+    {
+      "description": "The neofoodclub package supports Python 3.11+ (abi3-py311); do not bump its requires-python floor.",
+      "matchManagers": ["pep621"],
+      "matchFileNames": ["crates/python/pyproject.toml"],
+      "matchDepNames": ["python"],
+      "enabled": false
     }
   ]
 }

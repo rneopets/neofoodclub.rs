@@ -879,11 +879,17 @@ mod tests {
                 .wrapping_add(1442695040888963407);
             (state >> 33) % modulus
         };
-        for _ in 0..100 {
+        for i in 0..100 {
             let count = next(12) as usize + 1;
             let mut indices: Vec<[u8; 5]> = (0..count)
                 .map(|_| std::array::from_fn(|_| next(5) as u8))
                 .collect();
+            // force the all-zero case on a fixed iteration: with the seed above the
+            // LCG never produces an all-zero bet, so without this the correction
+            // path below would never run (and would show as uncovered in coverage)
+            if i % 10 == 0 {
+                indices[0] = [0; 5];
+            }
             // the decode pipeline drops all-zero chunks by design, so an all-zero
             // bet would not survive the roundtrip; pick one pirate for it instead
             for bet in &mut indices {

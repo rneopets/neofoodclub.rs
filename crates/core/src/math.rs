@@ -42,6 +42,10 @@ const PIRATE_SLOT_MASKS: [u32; 4] = [0x88888, 0x44444, 0x22222, 0x11111];
 // Used by `build_payout_regions` to turn each bet into a region.
 const ACCEPT_MASK_BY_INDEX: [u32; 5] = [0xFFFFF, 0x88888, 0x44444, 0x22222, 0x11111];
 
+// Base-5 place weights for the five arena nibbles of a decoded bet, most significant
+// first. Used by `binary_to_table_index` to turn [a, b, c, d, e] into a flat table index.
+const BASE5_WEIGHTS: [usize; 5] = [625, 125, 25, 5, 1];
+
 /// Returns the single bit for one pirate: the pirate at `index` (1 to 4) in `arena` (0 to 4).
 /// An `index` of 0 means no pirate is picked, and returns 0.
 /// ```
@@ -79,7 +83,6 @@ pub fn indices_to_binary(bets_indices: [u8; 5]) -> u32 {
 /// let bin = neofoodclub::math::random_full_pirates_binary();
 /// assert_eq!(bin.count_ones(), 5);
 /// ```
-#[inline]
 pub fn random_full_pirates_binary() -> u32 {
     let mut rng = rand::rng();
 
@@ -127,10 +130,13 @@ pub fn binary_to_indices(binary: u32) -> [u8; 5] {
 #[inline]
 pub fn binary_to_table_index(binary: u32) -> usize {
     // A zero binary decodes to all-zero pirate indices, and the trailing `- 1`
-    // below would underflow (usize). Valid bet binaries are always non-zero.
+    // below would then be invalid (usize). Valid bet binaries are always non-zero.
     debug_assert_ne!(binary, 0, "binary_to_table_index called with a zero binary");
-    let [a, b, c, d, e] = binary_to_indices(binary);
-    let base5 = a as usize * 625 + b as usize * 125 + c as usize * 25 + d as usize * 5 + e as usize;
+    let base5: usize = binary_to_indices(binary)
+        .iter()
+        .zip(BASE5_WEIGHTS)
+        .map(|(&index, weight)| index as usize * weight)
+        .sum();
     // checked_sub keeps the panic in release builds too, instead of wrapping
     // to usize::MAX and failing far from here.
     base5
@@ -247,7 +253,6 @@ fn bets_hash_to_bet_indices_unchecked(bets_hash: &str) -> Vec<[u8; 5]> {
 /// let bin = neofoodclub::math::bets_hash_to_bet_indices("jmbcoemycobmbhofmdcoamyck").unwrap();
 /// assert_eq!(bin, [[1, 4, 2, 2, 0], [1, 0, 2, 2, 4], [0, 4, 2, 2, 4], [4, 0, 2, 2, 4], [0, 1, 2, 2, 0], [1, 1, 2, 2, 4], [1, 0, 2, 2, 0], [3, 0, 2, 2, 4], [0, 0, 2, 2, 4], [4, 0, 2, 2, 0]]);
 /// ```
-#[inline]
 pub fn bets_hash_to_bet_indices(bets_hash: &str) -> Result<Vec<[u8; 5]>, NfcError> {
     bets_hash_check(bets_hash)?;
     Ok(bets_hash_to_bet_indices_unchecked(bets_hash))
@@ -267,7 +272,6 @@ pub fn bets_hash_to_bet_indices(bets_hash: &str) -> Result<Vec<[u8; 5]>, NfcErro
 /// let count = neofoodclub::math::bets_hash_to_bet_count("dgpqsxgtqsigqqsngrqsegpvsdgfqqsgsqsdgk").unwrap();
 /// assert_eq!(count, 15);
 /// ```
-#[inline]
 pub fn bets_hash_to_bet_count(bets_hash: &str) -> Result<usize, NfcError> {
     bets_hash_check(bets_hash)?;
 
@@ -325,7 +329,6 @@ pub fn bets_hash_to_bet_count(bets_hash: &str) -> Result<usize, NfcError> {
 /// let too_big = neofoodclub::math::bet_amounts_to_amounts_hash(&[Some(70304)]);
 /// assert!(too_big.is_err());
 /// ```
-#[inline]
 pub fn bet_amounts_to_amounts_hash(bet_amounts: &[Option<u32>]) -> Result<String, NfcError> {
     if let Some(&amount) = bet_amounts
         .iter()
@@ -371,7 +374,6 @@ pub fn bet_amounts_to_amounts_hash(bet_amounts: &[Option<u32>]) -> Result<String
 /// let amounts = neofoodclub::math::amounts_hash_to_bet_amounts("EmxCoKCoKCglDKUCYqEXkByWBpqzGO").unwrap();
 /// assert_eq!(amounts, vec![Some(11463), Some(6172), Some(6172), Some(5731), Some(10030), Some(8024), Some(13374), Some(4000), Some(3500), None]);
 /// ```
-#[inline]
 pub fn amounts_hash_to_bet_amounts(amounts_hash: &str) -> Result<Vec<Option<u32>>, NfcError> {
     #[inline]
     fn decode_index(byte: u8) -> u32 {
@@ -397,20 +399,14 @@ pub fn amounts_hash_to_bet_amounts(amounts_hash: &str) -> Result<Vec<Option<u32>
     let bytes = amounts_hash.as_bytes();
     let mut out = Vec::with_capacity(bytes.len() / 3);
 
-    // validates and decodes, pushing every 3 chars.
-    let mut value = 0_u32;
-    let mut n = 0_u8;
-
-    for &b in bytes {
-        let idx = decode_index(b);
-        value = value * 52 + idx;
-        n += 1;
-
-        if n == 3 {
-            push_decoded(&mut out, value);
-            value = 0;
-            n = 0;
+    // validates and decodes, one 3-char group at a time. amounts_hash_check
+    // guarantees the length is a multiple of 3, so every chunk is full.
+    for chunk in bytes.chunks(3) {
+        let mut value = 0_u32;
+        for &b in chunk {
+            value = value * 52 + decode_index(b);
         }
+        push_decoded(&mut out, value);
     }
 
     Ok(out)
@@ -427,7 +423,6 @@ pub fn amounts_hash_to_bet_amounts(amounts_hash: &str) -> Result<Vec<Option<u32>
 /// let bins = neofoodclub::math::bets_hash_to_bet_binaries("ltqvqwgimhqtvrnywrwvijwnn").unwrap();
 /// assert_eq!(bins, vec![0x48212, 0x81828, 0x14888, 0x24484, 0x28211, 0x82442, 0x11142, 0x41418, 0x82811, 0x44242]);
 ///```
-#[inline]
 pub fn bets_hash_to_bet_binaries(bets_hash: &str) -> Result<Vec<u32>, NfcError> {
     bets_hash_check(bets_hash)?;
     Ok(bets_hash_to_bet_indices_unchecked(bets_hash)
@@ -441,7 +436,6 @@ pub fn bets_hash_to_bet_binaries(bets_hash: &str) -> Result<Vec<u32>, NfcError> 
 /// let hash = neofoodclub::math::bet_indices_to_bets_hash(vec![[1, 0, 0, 0, 0]]);
 /// assert_eq!(hash, "faa");
 /// ```
-#[inline]
 pub fn bet_indices_to_bets_hash(bets_indices: Vec<[u8; 5]>) -> String {
     // Only indices 0 to 4 have a code; anything above encodes to a character past 'y',
     // producing an invalid bets hash.
@@ -462,14 +456,13 @@ pub fn bet_indices_to_bets_hash(bets_indices: Vec<[u8; 5]>) -> String {
 
 /// Returns the bet binaries from bet indices.
 /// ```
-/// let bins = neofoodclub::math::bet_indices_to_bet_binaries(vec![[1, 0, 0, 0, 0]]);
+/// let bins = neofoodclub::math::bet_indices_to_bet_binaries(&[[1, 0, 0, 0, 0]]);
 /// assert_eq!(bins, vec![0x80000]);
 ///
-/// let bins = neofoodclub::math::bet_indices_to_bet_binaries(vec![[1, 0, 0, 0, 0], [0, 1, 0, 0, 0], [0, 0, 1, 0, 0], [0, 0, 0, 1, 0], [0, 0, 0, 0, 1], [1, 0, 0, 0, 0]]);
+/// let bins = neofoodclub::math::bet_indices_to_bet_binaries(&[[1, 0, 0, 0, 0], [0, 1, 0, 0, 0], [0, 0, 1, 0, 0], [0, 0, 0, 1, 0], [0, 0, 0, 0, 1], [1, 0, 0, 0, 0]]);
 /// assert_eq!(bins, vec![0x80000, 0x8000, 0x800, 0x80, 0x8, 0x80000]);
 /// ```
-#[inline]
-pub fn bet_indices_to_bet_binaries(bets_indices: Vec<[u8; 5]>) -> Vec<u32> {
+pub fn bet_indices_to_bet_binaries(bets_indices: &[[u8; 5]]) -> Vec<u32> {
     bets_indices
         .iter()
         .map(|&indices| indices_to_binary(indices))

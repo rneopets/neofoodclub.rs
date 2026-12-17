@@ -604,7 +604,7 @@ mod tests {
 
     #[test]
     fn test_bet_indices_to_bet_binaries() {
-        let bins = neofoodclub::math::bet_indices_to_bet_binaries(vec![
+        let bins = neofoodclub::math::bet_indices_to_bet_binaries(&[
             [1, 0, 0, 0, 0],
             [0, 1, 0, 0, 0],
             [0, 0, 1, 0, 0],

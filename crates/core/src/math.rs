@@ -176,37 +176,58 @@ pub fn amounts_hash_check(amounts_hash: &str) -> Result<(), NfcError> {
     Ok(())
 }
 
-fn decode_hash_raw(bets_hash: &str) -> Vec<u8> {
-    // Pre-allocate output with exact capacity needed (2 values per hash char, rounded up to multiple of 5)
-    let raw_len = bets_hash.len() * 2;
-    let padded_len = raw_len.div_ceil(5) * 5;
-    let mut output = vec![0u8; padded_len];
+/// Decodes a validated bets hash into bet indices in a single pass.
+///
+/// Each hash char encodes two pirate indices (base 5, so `e / 5` and `e % 5`), and every
+/// 5 decoded values form one bet `[u8; 5]`. Due to the way this algorithm works, there could be
+/// resulting chunks that are entirely all 0, so they are filtered out. Good examples:
+/// "faa" -> [[1, 0, 0, 0, 0,], [0]]
+/// "faafaafaafaafaafaa" -> [[1, 0, 0, 0, 0], [0, 1, 0, 0, 0], [0, 0, 1, 0, 0], [0, 0, 0, 1, 0], [0, 0, 0, 0, 1], [0, 0, 0, 0, 0], [1, 0, 0, 0, 0]]
+/// --------------------------------------------------------------------------------------------------------------^ note the array containing all zeros
+///
+/// A hash with an odd number of chars leaves a partial final chunk, which is zero-padded and
+/// kept only if non-zero (matching the old padded-then-filtered pipeline exactly).
+///
+/// Assumes `bets_hash_check` has already validated the input.
+fn bets_hash_to_bet_indices_unchecked(bets_hash: &str) -> Vec<[u8; 5]> {
+    // Each char yields 2 values and chunks hold 5, so at most (len * 2).div_ceil(5) bets.
+    let mut out = Vec::with_capacity((bets_hash.len() * 2).div_ceil(5));
+    let mut chunk = [0u8; 5];
+    let mut pos = 0;
 
-    // Decode directly using integer division (avoids float conversion)
-    for (i, byte) in bets_hash.bytes().enumerate() {
+    // Decode directly using integer division (avoids float conversion). Chunk
+    // boundaries can fall mid-char (each char yields 2 values, chunks hold 5),
+    // so flush after every value written.
+    for byte in bets_hash.bytes() {
         let e = byte - b'a';
-        output[i * 2] = e / 5; // integer division instead of float
-        output[i * 2 + 1] = e % 5;
-    }
-    output
-}
 
-#[inline]
-fn nonzero_chunks(raw: &[u8]) -> impl Iterator<Item = [u8; 5]> + '_ {
-    // due to the way this algorithm works, there could be resulting chunks that are entirely all 0,
-    // so we filter them out.
-    // good examples:
-    // "faa" -> [[1, 0, 0, 0, 0,], [0]]
-    // "faafaafaafaafaafaa" -> [[1, 0, 0, 0, 0], [0, 1, 0, 0, 0], [0, 0, 1, 0, 0], [0, 0, 0, 1, 0], [0, 0, 0, 0, 1], [0, 0, 0, 0, 0], [1, 0, 0, 0, 0]]
-    // --------------------------------------------------------------------------------------------------------------^ note the array containing all zeros
-    raw.as_chunks::<5>().0.iter().filter_map(|c| {
-        // Check if any value is non-zero using bitwise OR (faster than iterator)
-        if (c[0] | c[1] | c[2] | c[3] | c[4]) != 0 {
-            Some(*c)
-        } else {
-            None
+        chunk[pos] = e / 5;
+        pos += 1;
+        if pos == 5 {
+            if chunk != [0; 5] {
+                out.push(chunk);
+            }
+            chunk = [0; 5];
+            pos = 0;
         }
-    })
+
+        chunk[pos] = e % 5;
+        pos += 1;
+        if pos == 5 {
+            if chunk != [0; 5] {
+                out.push(chunk);
+            }
+            chunk = [0; 5];
+            pos = 0;
+        }
+    }
+
+    // Odd-length hash: the in-progress chunk is already zero-padded by construction.
+    if pos > 0 && chunk != [0; 5] {
+        out.push(chunk);
+    }
+
+    out
 }
 
 /// Returns the bet indices from a given bet hash.
@@ -229,7 +250,7 @@ fn nonzero_chunks(raw: &[u8]) -> impl Iterator<Item = [u8; 5]> + '_ {
 #[inline]
 pub fn bets_hash_to_bet_indices(bets_hash: &str) -> Result<Vec<[u8; 5]>, NfcError> {
     bets_hash_check(bets_hash)?;
-    Ok(nonzero_chunks(&decode_hash_raw(bets_hash)).collect())
+    Ok(bets_hash_to_bet_indices_unchecked(bets_hash))
 }
 
 /// Returns the amount of bets from a given bet hash.
@@ -249,7 +270,42 @@ pub fn bets_hash_to_bet_indices(bets_hash: &str) -> Result<Vec<[u8; 5]>, NfcErro
 #[inline]
 pub fn bets_hash_to_bet_count(bets_hash: &str) -> Result<usize, NfcError> {
     bets_hash_check(bets_hash)?;
-    Ok(nonzero_chunks(&decode_hash_raw(bets_hash)).count())
+
+    // Counts non-zero chunks in a single pass without any intermediate allocation:
+    // tracks the in-progress chunk in a fixed buffer, flushing it every 5 decoded
+    // values. Same semantics as the old padded-then-filtered pipeline, including the
+    // zero-padded partial chunk an odd-length hash leaves over.
+    let mut count = 0;
+    let mut chunk = [0u8; 5];
+    let mut pos = 0;
+
+    // Chunk boundaries can fall mid-char (each char yields 2 values, chunks hold
+    // 5), so flush after every value written.
+    for byte in bets_hash.bytes() {
+        let e = byte - b'a';
+
+        chunk[pos] = e / 5;
+        pos += 1;
+        if pos == 5 {
+            count += (chunk != [0; 5]) as usize;
+            chunk = [0; 5];
+            pos = 0;
+        }
+
+        chunk[pos] = e % 5;
+        pos += 1;
+        if pos == 5 {
+            count += (chunk != [0; 5]) as usize;
+            chunk = [0; 5];
+            pos = 0;
+        }
+    }
+
+    if pos > 0 && chunk != [0; 5] {
+        count += 1;
+    }
+
+    Ok(count)
 }
 
 /// Returns the hash of the given bet amounts.
@@ -374,7 +430,7 @@ pub fn amounts_hash_to_bet_amounts(amounts_hash: &str) -> Result<Vec<Option<u32>
 #[inline]
 pub fn bets_hash_to_bet_binaries(bets_hash: &str) -> Result<Vec<u32>, NfcError> {
     bets_hash_check(bets_hash)?;
-    Ok(bets_hash_to_bet_indices(bets_hash)?
+    Ok(bets_hash_to_bet_indices_unchecked(bets_hash)
         .iter()
         .map(|&indices| indices_to_binary(indices))
         .collect())
@@ -603,7 +659,9 @@ pub fn build_chances(
     probabilities: [[f64; 5]; 5],
 ) -> Vec<Chance> {
     let expanded = build_payout_regions(bets, bet_odds);
-    let mut win_table: HashMap<u32, f64> = HashMap::default();
+    // distinct payouts can't outnumber the regions, so pre-size the win_table
+    let mut win_table: HashMap<u32, f64> =
+        HashMap::with_capacity_and_hasher(expanded.len(), Default::default());
     for (key, value) in expanded.iter() {
         *win_table.entry(*value).or_insert(0.0) += region_probability(*key, &probabilities);
     }

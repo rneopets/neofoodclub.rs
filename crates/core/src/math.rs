@@ -340,29 +340,31 @@ pub fn bet_amounts_to_amounts_hash(bet_amounts: &[Option<u32>]) -> Result<String
         )));
     }
 
-    // Build as ASCII bytes directly; avoids `Vec<char>` + UTF-8 re-encoding on collect.
-    let mut result = vec![0_u8; bet_amounts.len() * 3];
-    let mut index = result.len();
+    // Build the hash as a String in forward order. Every character is an ASCII
+    // letter by construction, so `String::push` writes it directly with no
+    // UTF-8 validation - no `unsafe` and no whole-buffer check needed.
+    let mut result = String::with_capacity(bet_amounts.len() * 3);
 
-    for &value in bet_amounts.iter().rev() {
+    for &value in bet_amounts {
         let mut state = value.unwrap_or(0) + AMOUNTS_HASH_BASE;
 
-        for _ in 0..3 {
-            index -= 1;
-            let letter_index = (state % 52) as u8;
+        // base-52 digits, most significant first
+        let mut digits = [0_u8; 3];
+        for digit in digits.iter_mut().rev() {
+            *digit = (state % 52) as u8;
             state /= 52;
+        }
 
-            result[index] = if letter_index < 26 {
-                letter_index + b'a'
+        for &digit in &digits {
+            result.push(if digit < 26 {
+                (digit + b'a') as char
             } else {
-                (letter_index - 26) + b'A'
-            };
+                (digit - 26 + b'A') as char
+            });
         }
     }
 
-    // Every byte written is a letter offset from b'a' or b'A', so the bytes
-    // are ASCII by construction and the checked conversion cannot fail in practice.
-    Ok(String::from_utf8(result).expect("amounts hash bytes are ASCII letters by construction"))
+    Ok(result)
 }
 
 /// Returns the bet amounts from a given bet amounts hash.

@@ -73,7 +73,7 @@ impl Math {
 
     #[staticmethod]
     fn bet_indices_to_bet_binaries(bets_indices: Vec<[u8; 5]>) -> Vec<u32> {
-        neofoodclub::math::bet_indices_to_bet_binaries(bets_indices)
+        neofoodclub::math::bet_indices_to_bet_binaries(&bets_indices)
     }
 
     #[staticmethod]

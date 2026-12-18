@@ -1,4 +1,5 @@
 use std::cell::OnceCell;
+use std::fmt::Write as _;
 
 use crate::arena::Arenas;
 use crate::bets::Bets;
@@ -458,7 +459,10 @@ impl NeoFoodClub {
 
     /// Creates a URL for the given bets.
     pub fn make_url(&self, bets: Option<&Bets>, include_domain: bool, all_data: bool) -> String {
-        let mut url = String::new();
+        // Domain (20) + "/15" (3) + "/#round=" (8) + round (up to 5) +
+        // "&b=" + bets hash (up to 31) + "&a=" + amounts hash (up to ~33):
+        // 128 bytes covers every non-all_data URL without reallocating.
+        let mut url = String::with_capacity(128);
 
         if include_domain {
             url.push_str("https://neofood.club");
@@ -469,15 +473,17 @@ impl NeoFoodClub {
             url.push_str("/15");
         }
 
-        url.push_str(&format!("/#round={}", self.round()));
+        // Writing into a String only fails on a broken formatter, which
+        // these (integer/String) formatters are not.
+        let _ = write!(url, "/#round={}", self.round());
 
         if let Some(bets) = bets {
-            url.push_str(&format!("&b={}", bets.bets_hash()));
+            let _ = write!(url, "&b={}", bets.bets_hash());
 
             // Amounts over BET_AMOUNT_HASH_MAX can't be hashed, so the link is built
             // without them rather than failing: it still opens the right bets.
             if let Ok(Some(amounts_hash)) = bets.amounts_hash() {
-                url.push_str(&format!("&a={amounts_hash}"));
+                let _ = write!(url, "&a={amounts_hash}");
             }
         }
 
@@ -545,19 +551,27 @@ fn validate_round_data(round_data: &RoundData) -> Result<(), NfcError> {
         ));
     }
 
-    let mut pirate_ids = Vec::<u8>::with_capacity(20);
+    // Pirate ids are validated to 1..=20, so a u32 bitmask (bit `id` set on
+    // first sight) replaces the old Vec + contains scan, avoiding one heap
+    // allocation per construction. The original checked uniqueness before
+    // range, but only in-range ids are ever inserted into the seen set, so an
+    // out-of-range id can never trip the uniqueness check: checking range
+    // first is unobservable, and in-range ids still get uniqueness checked
+    // before anything else can reject them.
+    let mut seen_pirate_ids = 0u32;
 
     for arena in round_data.pirates.iter() {
         for pirate in arena.iter() {
-            if pirate_ids.contains(pirate) {
-                return Err(NfcError::RoundData("Pirates must be unique.".to_string()));
-            }
             if !(&1..=&20).contains(&pirate) {
                 return Err(NfcError::RoundData(
                     "Pirate IDs must be between 1 and 20.".to_string(),
                 ));
             }
-            pirate_ids.push(*pirate);
+            let bit = 1u32 << pirate;
+            if seen_pirate_ids & bit != 0 {
+                return Err(NfcError::RoundData("Pirates must be unique.".to_string()));
+            }
+            seen_pirate_ids |= bit;
         }
     }
 

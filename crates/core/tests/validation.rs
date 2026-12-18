@@ -71,6 +71,34 @@ fn test_invalid_pirate_id() {
         .contains("Pirate IDs must be between 1 and 20."));
 }
 
+/// Pins the iteration-order error precedence of the pirate uniqueness/range
+/// checks: pirates are scanned arena by arena, left to right, and the first
+/// offending pirate decides the error. The duplicate (2) at [0][0] comes
+/// before the out-of-range id (25) at [1][0], so uniqueness must win.
+#[test]
+fn test_pirate_error_order_follows_iteration() {
+    let mut data = get_base_round_data();
+    data.pirates[0][0] = 2; // duplicates the 2 at [0][1]
+    data.pirates[1][0] = 25; // out of range, but later in iteration order
+    let result = NeoFoodClub::new(data, None, None, None);
+    assert!(result.is_err());
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("Pirates must be unique."));
+
+    // The reverse: an out-of-range id earlier in iteration order wins.
+    let mut data = get_base_round_data();
+    data.pirates[0][0] = 25;
+    data.pirates[1][3] = 6; // duplicates the 6 at [1][1]
+    let result = NeoFoodClub::new(data, None, None, None);
+    assert!(result.is_err());
+    assert!(result
+        .unwrap_err()
+        .to_string()
+        .contains("Pirate IDs must be between 1 and 20."));
+}
+
 #[test]
 fn test_current_odds_first_element_not_1() {
     let mut data = get_base_round_data();

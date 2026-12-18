@@ -1,5 +1,3 @@
-use std::f64::consts::E;
-
 use crate::arena::Arenas;
 
 #[derive(Debug, Clone)]
@@ -33,7 +31,7 @@ pub fn make_probabilities(arenas: &Arenas) -> [[f64; 5]; 5] {
                 _ => (),
             }
 
-            capabilities[pirate_index as usize + 1] = E.powf(pirate_strength);
+            capabilities[pirate_index as usize + 1] = pirate_strength.exp();
             capabilities[0] += capabilities[pirate_index as usize + 1];
         }
 

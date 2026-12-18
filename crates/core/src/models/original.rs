@@ -1,5 +1,35 @@
 use crate::round_data::RoundData;
 
+// min/max probability bounds per opening-odds value. Entries are compile-time
+// evaluations of the same IEEE divisions the runtime match performed, so
+// lookups are bit-identical to computing them. Odds outside 1..=13 (the API
+// never produces them) fall back to the runtime division, preserving the old
+// match's behavior for arbitrary u8 inputs.
+const ODDS_MIN: [f64; 14] = build_min_table();
+const ODDS_MAX: [f64; 14] = build_max_table();
+
+const fn build_min_table() -> [f64; 14] {
+    let mut table = [0.0; 14];
+    let mut odd = 1;
+    while odd < 14 {
+        table[odd] = 1.0 / (1.0 + odd as f64);
+        odd += 1;
+    }
+    table[13] = 0.0; // odds 13 pins the min bound to 0
+    table
+}
+
+const fn build_max_table() -> [f64; 14] {
+    let mut table = [0.0; 14];
+    let mut odd = 1;
+    while odd < 14 {
+        table[odd] = 1.0 / odd as f64;
+        odd += 1;
+    }
+    table[2] = 1.0; // odds 2 caps the max bound at 1
+    table
+}
+
 #[derive(Debug, Clone)]
 pub struct OriginalModel;
 
@@ -26,13 +56,12 @@ pub fn make_probabilities(odds: [[u8; 5]; 5]) -> [[f64; 5]; 5] {
         let mut max_prob: f64 = 0.0;
 
         for pirate in 1..5 {
-            let (min_val, max_val) = match odds[arena][pirate] {
-                13 => (0.0, 1.0 / 13.0),
-                2 => (1.0 / 3.0, 1.0),
-                pirate_odd => {
-                    let p_o = pirate_odd as f64;
-                    (1.0 / (1.0 + p_o), 1.0 / p_o)
-                }
+            let odd = odds[arena][pirate];
+            let (min_val, max_val) = if (1..=13).contains(&odd) {
+                (ODDS_MIN[odd as usize], ODDS_MAX[odd as usize])
+            } else {
+                let p_o = odd as f64;
+                (1.0 / (1.0 + p_o), 1.0 / p_o)
             };
 
             min[arena][pirate] = min_val;
@@ -54,37 +83,39 @@ pub fn make_probabilities(odds: [[u8; 5]; 5]) -> [[f64; 5]; 5] {
             };
         }
 
-        for rectify_level in 2..13 {
-            let mut rectify_count: f64 = 0.0;
-            let mut std_total: f64 = 0.0;
-            let mut rectify_value: f64 = 0.0;
-            let mut max_rectify_value: f64 = 1.0;
+        // std is invariant for the whole rectify loop (its only write below is
+        // followed by a break), so hoist the total and the exact-1.0 exit
+        // check out of the per-level loop. Folding the pirate slice left to
+        // right from 0.0 is bit-identical to summing it in an explicit loop.
+        let std_total: f64 = std[arena][1..].iter().sum();
 
-            for pirate in 1..5 {
-                std_total += std[arena][pirate];
-                if odds[arena][pirate] <= rectify_level {
-                    rectify_count += 1.0;
-                    rectify_value += std[arena][pirate] - min[arena][pirate];
-                    max_rectify_value =
-                        f64::min(max_rectify_value, max[arena][pirate] - min[arena][pirate]);
-                }
-            }
+        if std_total != 1.0 {
+            for rectify_level in 2..13 {
+                let mut rectify_count: f64 = 0.0;
+                let mut rectify_value: f64 = 0.0;
+                let mut max_rectify_value: f64 = 1.0;
 
-            if std_total == 1.0 {
-                break;
-            }
-
-            if !(std_total - rectify_value > 1.0
-                || rectify_count == 0.0
-                || max_rectify_value * rectify_count < rectify_value + 1.0 - std_total)
-            {
-                rectify_value = (rectify_value + 1.0 - std_total) / rectify_count;
                 for pirate in 1..5 {
                     if odds[arena][pirate] <= rectify_level {
-                        std[arena][pirate] = min[arena][pirate] + rectify_value;
+                        rectify_count += 1.0;
+                        rectify_value += std[arena][pirate] - min[arena][pirate];
+                        max_rectify_value =
+                            f64::min(max_rectify_value, max[arena][pirate] - min[arena][pirate]);
                     }
                 }
-                break;
+
+                if !(std_total - rectify_value > 1.0
+                    || rectify_count == 0.0
+                    || max_rectify_value * rectify_count < rectify_value + 1.0 - std_total)
+                {
+                    rectify_value = (rectify_value + 1.0 - std_total) / rectify_count;
+                    for pirate in 1..5 {
+                        if odds[arena][pirate] <= rectify_level {
+                            std[arena][pirate] = min[arena][pirate] + rectify_value;
+                        }
+                    }
+                    break;
+                }
             }
         }
 

@@ -1,7 +1,7 @@
 use neofoodclub::math;
 use neofoodclub::modifier::{Modifier, ModifierFlags};
 use neofoodclub::nfc::{NeoFoodClub, ProbabilityModel};
-use neofoodclub::utils::argsort_slice_3124;
+use neofoodclub::utils::argsort_f64_3124;
 
 fn main() {
     divan::main();
@@ -111,10 +111,7 @@ fn bench_argsort_slice_3124(bencher: divan::Bencher) {
         .map(|i| ((i.wrapping_mul(2654435761)) % 3124) as f64 / 3124.0)
         .collect();
     bencher.bench(|| {
-        divan::black_box(argsort_slice_3124(
-            divan::black_box(&values),
-            |a: &f64, b: &f64| a.total_cmp(b),
-        ));
+        divan::black_box(argsort_f64_3124(divan::black_box(&values)));
     });
 }
 

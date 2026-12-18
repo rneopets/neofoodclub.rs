@@ -7,7 +7,7 @@ use crate::bets::Bets;
 use crate::error::NfcError;
 use crate::math::{random_full_pirates_binary, BET_AMOUNT_MIN, BIT_MASKS};
 use crate::nfc::NeoFoodClub;
-use crate::utils::argsort_slice_3124;
+use crate::utils::{argsort_f64_3124, argsort_u32_3124};
 
 impl NeoFoodClub {
     // Bets indices related stuff
@@ -63,7 +63,7 @@ impl NeoFoodClub {
         self.max_ter_indices.get_or_init(|| {
             let use_ers = self.max_ters();
 
-            let mut indices = argsort_slice_3124(use_ers, |a: &f64, b: &f64| a.total_cmp(b));
+            let mut indices = argsort_f64_3124(use_ers);
 
             let reverse = self.modifier.is_reverse();
             // since it's reversed to begin with, we reverse it if
@@ -80,7 +80,7 @@ impl NeoFoodClub {
     pub(crate) fn get_sorted_odds_indices(&self) -> &[usize] {
         self.sorted_odds_indices.get_or_init(|| {
             let data = self.round_dict_data();
-            let mut indices = argsort_slice_3124(&data.odds, |a: &u32, b: &u32| a.cmp(b));
+            let mut indices = argsort_u32_3124(&data.odds);
             indices.reverse();
             indices
         })
@@ -90,7 +90,7 @@ impl NeoFoodClub {
     pub(crate) fn get_sorted_probs_indices(&self) -> &[usize] {
         self.sorted_probs_indices.get_or_init(|| {
             let data = self.round_dict_data();
-            let mut indices = argsort_slice_3124(&data.probs, |a: &f64, b: &f64| a.total_cmp(b));
+            let mut indices = argsort_f64_3124(&data.probs);
             indices.reverse();
             indices
         })

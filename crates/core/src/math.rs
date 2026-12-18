@@ -29,12 +29,6 @@ const AMOUNTS_HASH_BASE: u32 = BET_AMOUNT_HASH_MAX + 1;
 // BIT_MASKS[i] will accept pirates from arena i and only them. BIT_MASKS[4] == 0b1111, BIT_MASKS[3] == 0b11110000, etc...
 pub const BIT_MASKS: [u32; 5] = [0xF0000, 0xF000, 0xF00, 0xF0, 0xF];
 
-// Used by `region_probability` to look up each pirate's odds one slot at a time.
-// represents each arena with the same pirate index filled.
-// PIRATE_SLOT_MASKS[i] will accept pirates of index i (from 0 to 3) PIRATE_SLOT_MASKS[0] = 0b10001000100010001000, PIRATE_SLOT_MASKS[1] = 0b01000100010001000100, PIRATE_SLOT_MASKS[2] = 0b00100010001000100010, PIRATE_SLOT_MASKS[3] = 0b00010001000100010001
-// 0x88888 = (1, 1, 1, 1, 1), which is the first pirate in each arena, and so on.
-const PIRATE_SLOT_MASKS: [u32; 4] = [0x88888, 0x44444, 0x22222, 0x11111];
-
 // Turns one bet index (0 to 4, as stored in a bet's `[u8; 5]`) into the bits it accepts in an
 // arena. Index 0 means "no pirate picked in this arena", which for a bet means any pirate is
 // accepted, so it maps to all 20 bits (0xFFFFF = 0b11111111111111111111). Indexes 1 to 4 map to
@@ -482,32 +476,45 @@ fn is_nonempty(binary: u32) -> bool {
         && (binary & 0xF != 0)
 }
 
+/// Precomputed per-arena nibble probability tables for `region_probability`.
+///
+/// `tables[x][nibble]` is the sum of `probabilities[x][y + 1]` over the pirate slots `y`
+/// (0 to 3) whose bit is set in `nibble`, added in ascending `y` order - exactly the order
+/// the per-slot mask loop used to add them. Slot `y` lives in nibble bit `3 - y`, so the
+/// ascending-slot order is descending bit order; unset slots used to contribute `0.0`,
+/// which is a no-op for non-negative probabilities, so skipping them stays bit-identical.
+fn nibble_probability_tables(probabilities: &[[f64; 5]; 5]) -> [[f64; 16]; 5] {
+    let mut tables = [[0.0f64; 16]; 5];
+    for x in 0..5 {
+        for (nibble, slot) in tables[x].iter_mut().enumerate() {
+            let mut sum = 0.0;
+            for y in 0..4 {
+                if nibble & (1 << (3 - y)) != 0 {
+                    sum += probabilities[x][y + 1];
+                }
+            }
+            *slot = sum;
+        }
+    }
+    tables
+}
+
 /// Probability that the winning outcome falls inside the region `binary`. For each arena it
-/// sums the win probabilities of the pirates the region accepts, then multiplies the arenas
-/// together (arenas are independent). `probabilities[arena][0]` is unused here.
+/// looks up the precomputed [`nibble_probability_tables`] sum for that arena's nibble of
+/// `binary`, then multiplies the arenas together (arenas are independent, in [`BIT_MASKS`]
+/// order). `probabilities[arena][0]` never enters the tables.
 #[inline]
-fn region_probability(binary: u32, probabilities: &[[f64; 5]; 5]) -> f64 {
-    BIT_MASKS
-        .iter()
-        .enumerate()
-        .fold(1.0, |total_prob, (x, bit_mask)| {
-            let ar_prob: f64 = PIRATE_SLOT_MASKS
-                .iter()
-                .enumerate()
-                .map(|(y, &pir_ib)| {
-                    if binary & bit_mask & pir_ib > 0 {
-                        probabilities[x][y + 1]
-                    } else {
-                        0.0
-                    }
-                })
-                .sum();
-            total_prob * ar_prob
-        })
+fn region_probability(binary: u32, tables: &[[f64; 16]; 5]) -> f64 {
+    let mut total_prob = 1.0;
+    for x in 0..5 {
+        // Arena x owns the nibble at bits (16 - 4x)..(19 - 4x), matching BIT_MASKS[x].
+        total_prob *= tables[x][((binary >> (16 - 4 * x)) & 0xF) as usize];
+    }
+    total_prob
 }
 
 /// Splits the space of winning outcomes into disjoint regions and returns the total payout
-/// (sum of bet odds) for each one, keyed by the region's bitmask.
+/// (sum of bet odds) for each one as `(region mask, payout)` pairs, ordered by mask.
 ///
 /// A region is a 20-bit mask like a bet: one nibble per arena, where a set bit means that
 /// pirate is accepted. Regions never overlap, so every possible outcome lands in exactly one
@@ -515,28 +522,43 @@ fn region_probability(binary: u32, probabilities: &[[f64; 5]; 5]) -> f64 {
 /// of every region it overlaps. The overlap gets the bet's odds added, and whatever is left
 /// over is split into new disjoint regions that keep the old payout.
 ///
-/// Returns an `FxHashMap` rather than a std `HashMap` since this sits on the odds/chance
-/// hot path (`build_chances`, called by `Odds::new` for every bet set). `pyo3`'s
-/// `HashMap<K, V, H>` conversions are generic over the hasher, so downstream consumers
-/// (including the Python binding) can accept this directly without a SipHash re-hash.
-pub fn build_payout_regions(bets: &[[u8; 5]], bet_odds: &[u32]) -> HashMap<u32, u32> {
+/// Region masks are unique, so this vec can be collected into the `FxHashMap` the public
+/// [`build_payout_regions`] returns without collisions.
+fn build_payout_region_pairs(bets: &[[u8; 5]], bet_odds: &[u32]) -> Vec<(u32, u32)> {
     // `zip` below silently truncates on a length mismatch, dropping bets or odds.
     debug_assert_eq!(
         bets.len(),
         bet_odds.len(),
         "bets and bet_odds length mismatch"
     );
-    // identical bets share a mask, so merge them and sum their odds
-    let mut odds_by_mask: HashMap<u32, u32> =
-        HashMap::with_capacity_and_hasher(bets.len(), Default::default());
+    // identical bets share a mask, so merge them and sum their odds: collect
+    // (mask, odds) pairs, sort by mask, then fold adjacent equal masks together.
+    // Masks are unique after the merge, so sorting by mask alone yields the same
+    // ascending unique-mask sequence the old hashmap-collect-then-tuple-sort
+    // produced; odds are u32 sums, which are order-independent.
+    let mut bet_masks: Vec<(u32, u32)> = Vec::with_capacity(bets.len());
     for (bet, &odds) in bets.iter().zip(bet_odds) {
         let mask = bet.iter().zip(BIT_MASKS).fold(0, |acc, (&pirate, arena)| {
             acc | (ACCEPT_MASK_BY_INDEX[pirate as usize] & arena)
         });
-        *odds_by_mask.entry(mask).or_insert(0) += odds;
+        bet_masks.push((mask, odds));
     }
-    let mut bet_masks: Vec<(u32, u32)> = odds_by_mask.into_iter().collect();
-    bet_masks.sort_unstable();
+    bet_masks.sort_unstable_by_key(|&(mask, _)| mask);
+    // fold runs of equal masks into the first element of each run (Vec::dedup_by
+    // cannot sum the dropped element's odds into the kept one portably: its
+    // predicate argument order and mutability have changed across rustc versions)
+    if !bet_masks.is_empty() {
+        let mut kept = 0usize;
+        for read in 1..bet_masks.len() {
+            if bet_masks[read].0 == bet_masks[kept].0 {
+                bet_masks[kept].1 += bet_masks[read].1;
+            } else {
+                kept += 1;
+                bet_masks[kept] = bet_masks[read];
+            }
+        }
+        bet_masks.truncate(kept + 1);
+    }
 
     // disjoint (region, payout) pairs; the first region accepts every pirate in every arena
     let mut regions: Vec<(u32, u32)> = vec![(0xFFFFF, 0)];
@@ -566,7 +588,20 @@ pub fn build_payout_regions(bets: &[[u8; 5]], bet_odds: &[u32]) -> HashMap<u32, 
         regions.extend_from_slice(&leftovers);
     }
 
-    regions.into_iter().collect()
+    regions
+}
+
+/// Splits the space of winning outcomes into disjoint regions and returns the total payout
+/// (sum of bet odds) for each one, keyed by the region's bitmask.
+///
+/// Returns an `FxHashMap` rather than a std `HashMap` so downstream consumers (including
+/// the Python binding) can accept it directly: `pyo3`'s `HashMap<K, V, H>` conversions
+/// are generic over the hasher, so no SipHash re-hash is needed. The internal odds/chance
+/// hot path (`build_chances`) uses [`build_payout_region_pairs`] and skips the hashmap.
+pub fn build_payout_regions(bets: &[[u8; 5]], bet_odds: &[u32]) -> HashMap<u32, u32> {
+    build_payout_region_pairs(bets, bet_odds)
+        .into_iter()
+        .collect()
 }
 
 /// Per-bet lookup tables for a round, one entry for each of the 3124 possible bets (every
@@ -653,29 +688,45 @@ pub fn build_chances(
     bet_odds: &[u32],
     probabilities: [[f64; 5]; 5],
 ) -> Vec<Chance> {
-    let expanded = build_payout_regions(bets, bet_odds);
-    // distinct payouts can't outnumber the regions, so pre-size the win_table
-    let mut win_table: HashMap<u32, f64> =
-        HashMap::with_capacity_and_hasher(expanded.len(), Default::default());
-    for (key, value) in expanded.iter() {
-        *win_table.entry(*value).or_insert(0.0) += region_probability(*key, &probabilities);
+    let tables = nibble_probability_tables(&probabilities);
+    // Per-region (payout, mask) packed into one u64 key - payout in the high 32 bits,
+    // mask (unique per region) in the low bits - plus the region's probability. Region
+    // masks are unique, so sorting on that single word is a deterministic total order:
+    // equal payouts end up adjacent in ascending mask order and the run-length sums
+    // below are deterministic. The old win_table hashmap accumulated each payout's
+    // regions in hash order instead, so the f64 summation order per payout can differ
+    // by a few ULPs (nothing in the test suites pins exact Chance floats; all
+    // comparisons are epsilon- or range-based).
+    let regions = build_payout_region_pairs(bets, bet_odds);
+    let mut items: Vec<(u64, f64)> = Vec::with_capacity(regions.len());
+    for &(mask, payout) in &regions {
+        items.push((
+            ((payout as u64) << 32) | mask as u64,
+            region_probability(mask, &tables),
+        ));
     }
+    items.sort_unstable_by_key(|item| item.0);
 
-    let mut sorted: Vec<(u32, f64)> = win_table.into_iter().collect();
-    sorted.sort_unstable_by_key(|&(k, _)| k);
-
+    // run-length aggregation: one Chance row per distinct payout
+    let mut chances: Vec<Chance> = Vec::with_capacity(items.len());
     let mut cumulative: f64 = 0.0;
-    let mut chances: Vec<Chance> = Vec::with_capacity(sorted.len());
-    for (key, value) in sorted {
+    let mut i = 0;
+    while i < items.len() {
+        let value = (items[i].0 >> 32) as u32;
+        let mut probability = 0.0;
+        while i < items.len() && (items[i].0 >> 32) as u32 == value {
+            probability += items[i].1;
+            i += 1;
+        }
         // tail is the probability mass beyond the previous row, i.e. 1 - cumulative
         // before this row is added. Deriving it from `cumulative` (a single
         // subtraction) keeps the tail and cumulative columns mutually consistent;
         // accumulating `tail -= value` separately let the two drift by a few ULPs.
         let tail = 1.0 - cumulative;
-        cumulative += value;
+        cumulative += probability;
         chances.push(Chance {
-            value: key,
-            probability: value,
+            value,
+            probability,
             cumulative,
             tail,
         });

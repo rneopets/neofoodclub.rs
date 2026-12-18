@@ -1,4 +1,3 @@
-use itertools::Itertools;
 use rand::RngExt;
 pub use rustc_hash::FxHashMap;
 use rustc_hash::FxHashMap as HashMap;
@@ -306,6 +305,24 @@ pub fn bets_hash_to_bet_count(bets_hash: &str) -> Result<usize, NfcError> {
     Ok(count)
 }
 
+// Maps a base-52 digit (0..=51) to its ASCII letter: 0..=25 -> 'a'..='z',
+// 26..=51 -> 'A'..='Z'. Used by `bet_amounts_to_amounts_hash` to turn digits
+// into characters without a per-digit branch.
+const BASE52_CHARS: [u8; 52] = {
+    let mut table = [0_u8; 52];
+    let mut i = 0;
+    while i < 26 {
+        table[i] = b'a' + i as u8;
+        i += 1;
+    }
+    let mut i = 26;
+    while i < 52 {
+        table[i] = b'A' + (i - 26) as u8;
+        i += 1;
+    }
+    table
+};
+
 /// Returns the hash of the given bet amounts.
 ///
 /// Returns an error if any amount is above [`BET_AMOUNT_HASH_MAX`], since the hash has no
@@ -324,22 +341,20 @@ pub fn bets_hash_to_bet_count(bets_hash: &str) -> Result<usize, NfcError> {
 /// assert!(too_big.is_err());
 /// ```
 pub fn bet_amounts_to_amounts_hash(bet_amounts: &[Option<u32>]) -> Result<String, NfcError> {
-    if let Some(&amount) = bet_amounts
-        .iter()
-        .flatten()
-        .find(|&&a| a > BET_AMOUNT_HASH_MAX)
-    {
-        return Err(NfcError::BetAmount(format!(
-            "{amount} is above {BET_AMOUNT_HASH_MAX}, the largest amount an amounts hash can represent."
-        )));
-    }
-
     // Build the hash as a String in forward order. Every character is an ASCII
     // letter by construction, so `String::push` writes it directly with no
     // UTF-8 validation - no `unsafe` and no whole-buffer check needed.
     let mut result = String::with_capacity(bet_amounts.len() * 3);
 
     for &value in bet_amounts {
+        if let Some(amount) = value {
+            if amount > BET_AMOUNT_HASH_MAX {
+                return Err(NfcError::BetAmount(format!(
+                    "{amount} is above {BET_AMOUNT_HASH_MAX}, the largest amount an amounts hash can represent."
+                )));
+            }
+        }
+
         let mut state = value.unwrap_or(0) + AMOUNTS_HASH_BASE;
 
         // base-52 digits, most significant first
@@ -350,16 +365,28 @@ pub fn bet_amounts_to_amounts_hash(bet_amounts: &[Option<u32>]) -> Result<String
         }
 
         for &digit in &digits {
-            result.push(if digit < 26 {
-                (digit + b'a') as char
-            } else {
-                (digit - 26 + b'A') as char
-            });
+            result.push(BASE52_CHARS[digit as usize] as char);
         }
     }
 
     Ok(result)
 }
+
+// Maps an ASCII byte to its base-52 digit: 'a'..='z' -> 0..=25, 'A'..='Z' ->
+// 26..=51, anything else -> 52 (sentinel for "invalid"). `amounts_hash_check`
+// runs first and rejects every non-[a-zA-Z] byte, so the sentinel is
+// unreachable in checked callers; the debug_assert below stands in for the
+// old `unreachable!()` arm, and non-ASCII bytes still trip a bounds panic.
+const ASCII_TO_BASE52: [u32; 128] = {
+    let mut table = [52_u32; 128];
+    let mut i = 0;
+    while i < 26 {
+        table[b'a' as usize + i] = i as u32;
+        table[b'A' as usize + i] = (26 + i) as u32;
+        i += 1;
+    }
+    table
+};
 
 /// Returns the bet amounts from a given bet amounts hash.
 /// Each element in the resulting vector is an Option, where None means that the bet amount is invalid.
@@ -371,15 +398,6 @@ pub fn bet_amounts_to_amounts_hash(bet_amounts: &[Option<u32>]) -> Result<String
 /// assert_eq!(amounts, vec![Some(11463), Some(6172), Some(6172), Some(5731), Some(10030), Some(8024), Some(13374), Some(4000), Some(3500), None]);
 /// ```
 pub fn amounts_hash_to_bet_amounts(amounts_hash: &str) -> Result<Vec<Option<u32>>, NfcError> {
-    #[inline]
-    fn decode_index(byte: u8) -> u32 {
-        match byte {
-            b'a'..=b'z' => (byte - b'a') as u32,
-            b'A'..=b'Z' => (byte - b'A' + 26) as u32,
-            _ => unreachable!("amounts_hash_check ensures only ASCII [a-zA-Z] bytes"),
-        }
-    }
-
     amounts_hash_check(amounts_hash)?;
 
     #[inline]
@@ -400,12 +418,77 @@ pub fn amounts_hash_to_bet_amounts(amounts_hash: &str) -> Result<Vec<Option<u32>
     for chunk in bytes.chunks(3) {
         let mut value = 0_u32;
         for &b in chunk {
-            value = value * 52 + decode_index(b);
+            let digit = ASCII_TO_BASE52[b as usize];
+            debug_assert!(
+                digit < 52,
+                "amounts_hash_check ensures only ASCII [a-zA-Z] bytes"
+            );
+            value = value * 52 + digit;
         }
         push_decoded(&mut out, value);
     }
 
     Ok(out)
+}
+
+// Bit mask set by one decoded pirate index at one slot: BIT[slot][index] is
+// the pirate_bit value for that (slot, index) pair, so a bet binary is the OR
+// of five table lookups with no per-bit shifting. Index 0 (no pick) maps to 0.
+const SLOT_INDEX_BITS: [[u32; 5]; 5] = {
+    let mut table = [[0_u32; 5]; 5];
+    let mut slot = 0;
+    while slot < 5 {
+        let mut index = 1;
+        while index < 5 {
+            table[slot][index] = 0x80000_u32 >> (index as u32 - 1 + slot as u32 * 4);
+            index += 1;
+        }
+        slot += 1;
+    }
+    table
+};
+
+/// Decodes a validated bets hash straight to bet binaries in a single pass,
+/// skipping the intermediate [`[u8; 5]`] vec. Same output as mapping
+/// [`indices_to_binary`] over [`bets_hash_to_bet_indices_unchecked`]: zero
+/// chunks (full or the zero-padded partial chunk an odd-length hash leaves)
+/// are dropped. Assumes `bets_hash_check` has already validated the input.
+fn bets_hash_to_bet_binaries_unchecked(bets_hash: &str) -> Vec<u32> {
+    // Each char yields 2 values and chunks hold 5, so at most (len * 2).div_ceil(5) bets.
+    let mut out = Vec::with_capacity((bets_hash.len() * 2).div_ceil(5));
+    let mut binary = 0_u32;
+    let mut slot = 0_usize;
+
+    for byte in bets_hash.bytes() {
+        let e = (byte - b'a') as usize;
+
+        binary |= SLOT_INDEX_BITS[slot][e / 5];
+        slot += 1;
+        if slot == 5 {
+            if binary != 0 {
+                out.push(binary);
+            }
+            binary = 0;
+            slot = 0;
+        }
+
+        binary |= SLOT_INDEX_BITS[slot][e % 5];
+        slot += 1;
+        if slot == 5 {
+            if binary != 0 {
+                out.push(binary);
+            }
+            binary = 0;
+            slot = 0;
+        }
+    }
+
+    // Odd-length hash: the in-progress binary is already zero-padded by construction.
+    if slot > 0 && binary != 0 {
+        out.push(binary);
+    }
+
+    out
 }
 
 /// Returns the bet binaries from a given bet hash.
@@ -421,10 +504,7 @@ pub fn amounts_hash_to_bet_amounts(amounts_hash: &str) -> Result<Vec<Option<u32>
 ///```
 pub fn bets_hash_to_bet_binaries(bets_hash: &str) -> Result<Vec<u32>, NfcError> {
     bets_hash_check(bets_hash)?;
-    Ok(bets_hash_to_bet_indices_unchecked(bets_hash)
-        .iter()
-        .map(|&indices| indices_to_binary(indices))
-        .collect())
+    Ok(bets_hash_to_bet_binaries_unchecked(bets_hash))
 }
 
 /// Returns the hash value from a given bet indices.
@@ -441,13 +521,27 @@ pub fn bet_indices_to_bets_hash(bets_indices: Vec<[u8; 5]>) -> String {
     );
     let len = bets_indices.len();
 
-    bets_indices
-        .into_iter()
-        .flatten()
-        .chain(std::iter::once(0).take(len & 1))
-        .tuples::<(u8, u8)>()
-        .map(|(a, b)| (b'a' + a * 5 + b) as char)
-        .collect()
+    // Manual pairwise encoding: every two consecutive indices become one char.
+    // An odd total (only possible with an odd number of 5-index bets) zero-pads
+    // the final value, matching the old chain(once(0)).tuples() pipeline.
+    let mut result = String::with_capacity(len * 10 + (len & 1));
+    let mut pending: Option<u8> = None;
+    for bet in bets_indices {
+        for index in bet {
+            match pending {
+                Some(first) => {
+                    result.push((b'a' + first * 5 + index) as char);
+                    pending = None;
+                }
+                None => pending = Some(index),
+            }
+        }
+    }
+    if let Some(first) = pending {
+        result.push((b'a' + first * 5) as char);
+    }
+
+    result
 }
 
 /// Returns the bet binaries from bet indices.
@@ -805,6 +899,54 @@ mod tests {
         assert_eq!(
             bets_hash_to_bet_count("jmbcoemycobmbhofmdcoamyck").unwrap(),
             10
+        );
+    }
+
+    #[test]
+    fn bets_hash_to_bet_binaries_edge_cases() {
+        // "aaaaa" completes two all-zero chunks - one mid-char, one at a char
+        // end - so both flush sites exercise their skip-the-zero-chunk path.
+        assert_eq!(
+            bets_hash_to_bet_binaries("aaaaa").unwrap(),
+            Vec::<u32>::new()
+        );
+        // Odd-length hashes leave a zero-padded in-progress chunk: kept when
+        // non-zero...
+        assert_eq!(bets_hash_to_bet_binaries("f").unwrap(), vec![0x80000]);
+        assert_eq!(bets_hash_to_bet_binaries("faa").unwrap(), vec![0x80000]);
+
+        // The binaries decoder must agree with the indices pipeline on every
+        // shape above (including the empty hash and all-'a' padding cases).
+        let hashes = [
+            "",
+            "a",
+            "aa",
+            "aaa",
+            "aaaa",
+            "aaaaa",
+            "aaaaaa",
+            "f",
+            "faa",
+            "jmbcoemycobmbhofmdcoamyck",
+        ];
+        for h in hashes {
+            let via_binaries = bets_hash_to_bet_binaries(h).unwrap();
+            let via_indices: Vec<u32> = bets_hash_to_bet_indices(h)
+                .unwrap()
+                .iter()
+                .map(|&idx| indices_to_binary(idx))
+                .collect();
+            assert_eq!(via_binaries, via_indices, "hash {h}");
+        }
+    }
+
+    #[test]
+    fn bet_amounts_to_amounts_hash_encodes_none_amounts() {
+        // None encodes as the "no amount" code; the doctests pin longer inputs,
+        // this exercises the None branch as a unit test.
+        assert_eq!(
+            bet_amounts_to_amounts_hash(&[None, Some(50)]).unwrap(),
+            "AaaAaY"
         );
     }
 

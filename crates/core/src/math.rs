@@ -902,6 +902,54 @@ mod tests {
         );
     }
 
+    #[test]
+    fn bets_hash_to_bet_binaries_edge_cases() {
+        // "aaaaa" completes two all-zero chunks - one mid-char, one at a char
+        // end - so both flush sites exercise their skip-the-zero-chunk path.
+        assert_eq!(
+            bets_hash_to_bet_binaries("aaaaa").unwrap(),
+            Vec::<u32>::new()
+        );
+        // Odd-length hashes leave a zero-padded in-progress chunk: kept when
+        // non-zero...
+        assert_eq!(bets_hash_to_bet_binaries("f").unwrap(), vec![0x80000]);
+        assert_eq!(bets_hash_to_bet_binaries("faa").unwrap(), vec![0x80000]);
+
+        // The binaries decoder must agree with the indices pipeline on every
+        // shape above (including the empty hash and all-'a' padding cases).
+        let hashes = [
+            "",
+            "a",
+            "aa",
+            "aaa",
+            "aaaa",
+            "aaaaa",
+            "aaaaaa",
+            "f",
+            "faa",
+            "jmbcoemycobmbhofmdcoamyck",
+        ];
+        for h in hashes {
+            let via_binaries = bets_hash_to_bet_binaries(h).unwrap();
+            let via_indices: Vec<u32> = bets_hash_to_bet_indices(h)
+                .unwrap()
+                .iter()
+                .map(|&idx| indices_to_binary(idx))
+                .collect();
+            assert_eq!(via_binaries, via_indices, "hash {h}");
+        }
+    }
+
+    #[test]
+    fn bet_amounts_to_amounts_hash_encodes_none_amounts() {
+        // None encodes as the "no amount" code; the doctests pin longer inputs,
+        // this exercises the None branch as a unit test.
+        assert_eq!(
+            bet_amounts_to_amounts_hash(&[None, Some(50)]).unwrap(),
+            "AaaAaY"
+        );
+    }
+
     /// Brute-force oracle: for every one of the 4^5 winning outcomes, the payout is the sum of
     /// the odds of every bet that accepts it. Each outcome must land in exactly one region, and
     /// that region's payout must match.

@@ -46,12 +46,21 @@ pub fn make_probabilities(odds: [[u8; 5]; 5]) -> [[f64; 5]; 5] {
     let mut min = [[1.0, 0.0, 0.0, 0.0, 0.0]; 5];
     let mut max = [[1.0, 0.0, 0.0, 0.0, 0.0]; 5];
 
-    // turns out we only use _std values in the python implementation of NFC
-    // either. The Python model additionally carries a `used` copy that gets
-    // renormalized (std / sum(std)); that math is intentionally not reproduced
-    // here - see the git history of this file and the Python implementation
-    // for it. If this Rust code ever backs the neofood.club frontend and the
-    // renormalized values are needed, that's the time to expose them.
+    // The renormalized `used` probabilities (std / sum(std)) that used to be
+    // kept here as a commented-out block are not reproduced, and no current
+    // consumer needs them:
+    // - the Python implementation of NFC (rneopets/neofoodclub.py, pre-Rust)
+    //   had the same math commented out and only ever returned its std values;
+    // - the neofood.club frontend consumes a `used` probabilities field for
+    //   every EV/payout/bet-cap calculation, but since it moved onto this
+    //   engine through the wasm bindings that field is a plain copy of std -
+    //   the pre-migration renormalization was deliberately dropped in
+    //   rneopets/neofoodclub#814, so arenas whose rectification cannot close
+    //   to sum 1.0 (e.g. odds-13 pirates, pinned to 0.05 and excluded from
+    //   rectification) intentionally flow through un-normalized.
+    // The commented-out block lives in the git history of this file; the
+    // frontend's `used` field is where renormalized values would plug in if
+    // that ever changed.
 
     for arena in 0..5 {
         let mut min_prob: f64 = 0.0;

@@ -524,9 +524,7 @@ pub fn bet_indices_to_bets_hash(bets_indices: Vec<[u8; 5]>) -> String {
     // Manual pairwise encoding: every two consecutive indices become one char.
     // An odd total (only possible with an odd number of 5-index bets) zero-pads
     // the final value, matching the old chain(once(0)).tuples() pipeline.
-    // 5 indices per bet, 2 indices per char: ceil(5 * len) chars, rounded up
-    // for the odd-index zero-pad char.
-    let mut result = String::with_capacity((len * 5).div_ceil(2));
+    let mut result = String::with_capacity(len * 10 + (len & 1));
     let mut pending: Option<u8> = None;
     for bet in bets_indices {
         for index in bet {

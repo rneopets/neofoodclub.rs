@@ -2,7 +2,7 @@ use std::cell::OnceCell;
 
 use crate::{
     chance::Chance,
-    math::{binary_to_indices, build_chances},
+    math::{binary_to_indices, build_chances_from_iter},
     nfc::NeoFoodClub,
 };
 
@@ -77,10 +77,14 @@ impl Odds {
     /// payout distribution on first call.
     pub fn chances(&self) -> &[Chance] {
         self.chances.get_or_init(|| {
-            let (pirate_indices, odds_values): (Vec<[u8; 5]>, Vec<u32>) =
-                self.bets.iter().copied().unzip();
-
-            build_chances(&pirate_indices, &odds_values, self.probabilities)
+            // Stream the pair vec straight into the chance builder: the old
+            // unzip materialized two intermediate vecs (one allocation each)
+            // per build, and the builder zips its two inputs anyway.
+            build_chances_from_iter(
+                self.bets.iter().map(|&(b, _)| b),
+                self.bets.iter().map(|&(_, o)| o),
+                self.probabilities,
+            )
         })
     }
 }

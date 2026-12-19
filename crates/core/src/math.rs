@@ -544,6 +544,33 @@ pub fn bet_indices_to_bets_hash(bets_indices: Vec<[u8; 5]>) -> String {
     result
 }
 
+/// Returns the bets hash for a set of bet binaries, decoding each binary to
+/// pirate indices on the fly. Same output as feeding
+/// [`binary_to_indices`] of every binary to [`bet_indices_to_bets_hash`],
+/// minus the intermediate indices vec.
+pub(crate) fn bet_binaries_to_bets_hash(bins: &[u32]) -> String {
+    // Same pairwise encoding as bet_indices_to_bets_hash: 5 indices per bet,
+    // 2 indices per char, odd totals zero-padded by the pending carry.
+    let mut result = String::with_capacity((bins.len() * 5).div_ceil(2));
+    let mut pending: Option<u8> = None;
+    for &bin in bins {
+        for index in binary_to_indices(bin) {
+            match pending {
+                Some(first) => {
+                    result.push((b'a' + first * 5 + index) as char);
+                    pending = None;
+                }
+                None => pending = Some(index),
+            }
+        }
+    }
+    if let Some(first) = pending {
+        result.push((b'a' + first * 5) as char);
+    }
+
+    result
+}
+
 /// Returns the bet binaries from bet indices.
 /// ```
 /// let bins = neofoodclub::math::bet_indices_to_bet_binaries(&[[1, 0, 0, 0, 0]]);
@@ -618,20 +645,28 @@ fn region_probability(binary: u32, tables: &[[f64; 16]; 5]) -> f64 {
 ///
 /// Region masks are unique, so this vec can be collected into the `FxHashMap` the public
 /// [`build_payout_regions`] returns without collisions.
-fn build_payout_region_pairs(bets: &[[u8; 5]], bet_odds: &[u32]) -> Vec<(u32, u32)> {
-    // `zip` below silently truncates on a length mismatch, dropping bets or odds.
-    debug_assert_eq!(
-        bets.len(),
-        bet_odds.len(),
-        "bets and bet_odds length mismatch"
-    );
+///
+/// Takes the bets and odds as generic iterators so callers whose data already lives in
+/// one structure (e.g. [`crate::odds::Odds`], which stores `(pirate indices, odds)` pairs)
+/// can stream it without materializing two intermediate vecs. The public entry points
+/// ([`build_payout_regions`] and [`build_chances`]) keep their slice signatures and their
+/// length-mismatch checks; `zip` here silently truncates on a mismatch, so any caller
+/// with two independent sequences must validate lengths before calling.
+fn build_payout_region_pairs<Bet, Odds>(bets: Bet, bet_odds: Odds) -> Vec<(u32, u32)>
+where
+    Bet: IntoIterator<Item = [u8; 5]>,
+    Odds: IntoIterator<Item = u32>,
+{
     // identical bets share a mask, so merge them and sum their odds: collect
     // (mask, odds) pairs, sort by mask, then fold adjacent equal masks together.
     // Masks are unique after the merge, so sorting by mask alone yields the same
     // ascending unique-mask sequence the old hashmap-collect-then-tuple-sort
     // produced; odds are u32 sums, which are order-independent.
-    let mut bet_masks: Vec<(u32, u32)> = Vec::with_capacity(bets.len());
-    for (bet, &odds) in bets.iter().zip(bet_odds) {
+    // The iterators every current caller passes are exact-size, so the hint
+    // preserves the old `with_capacity(bets.len())` pre-allocation.
+    let bets = bets.into_iter();
+    let mut bet_masks: Vec<(u32, u32)> = Vec::with_capacity(bets.size_hint().0);
+    for (bet, odds) in bets.zip(bet_odds) {
         let mask = bet.iter().zip(BIT_MASKS).fold(0, |acc, (&pirate, arena)| {
             acc | (ACCEPT_MASK_BY_INDEX[pirate as usize] & arena)
         });
@@ -693,7 +728,14 @@ fn build_payout_region_pairs(bets: &[[u8; 5]], bet_odds: &[u32]) -> Vec<(u32, u3
 /// are generic over the hasher, so no SipHash re-hash is needed. The internal odds/chance
 /// hot path (`build_chances`) uses [`build_payout_region_pairs`] and skips the hashmap.
 pub fn build_payout_regions(bets: &[[u8; 5]], bet_odds: &[u32]) -> HashMap<u32, u32> {
-    build_payout_region_pairs(bets, bet_odds)
+    // `zip` in the pairs core silently truncates on a length mismatch, dropping
+    // bets or odds.
+    debug_assert_eq!(
+        bets.len(),
+        bet_odds.len(),
+        "bets and bet_odds length mismatch"
+    );
+    build_payout_region_pairs(bets.iter().copied(), bet_odds.iter().copied())
         .into_iter()
         .collect()
 }
@@ -782,6 +824,34 @@ pub fn build_chances(
     bet_odds: &[u32],
     probabilities: [[f64; 5]; 5],
 ) -> Vec<Chance> {
+    // `zip` in the pairs core silently truncates on a length mismatch, dropping
+    // bets or odds.
+    debug_assert_eq!(
+        bets.len(),
+        bet_odds.len(),
+        "bets and bet_odds length mismatch"
+    );
+    build_chances_from_iter(
+        bets.iter().copied(),
+        bet_odds.iter().copied(),
+        probabilities,
+    )
+}
+
+/// [`build_chances`] over generic iterators, for callers whose bets and odds
+/// already live in a single structure and can stream it without materializing
+/// two intermediate vecs (see [`crate::odds::Odds::chances`]). Like the pairs
+/// core below, `zip` silently truncates on a length mismatch; callers with two
+/// independent sequences must validate lengths before calling.
+pub(crate) fn build_chances_from_iter<Bet, Odds>(
+    bets: Bet,
+    bet_odds: Odds,
+    probabilities: [[f64; 5]; 5],
+) -> Vec<Chance>
+where
+    Bet: IntoIterator<Item = [u8; 5]>,
+    Odds: IntoIterator<Item = u32>,
+{
     let tables = nibble_probability_tables(&probabilities);
     // Per-region (payout, mask) packed into one u64 key - payout in the high 32 bits,
     // mask (unique per region) in the low bits - plus the region's probability. Region
@@ -1061,6 +1131,42 @@ mod tests {
                 .collect();
             let odds: Vec<u32> = (0..count).map(|_| next(12) as u32 + 1).collect();
             assert_matches_brute_force(&bets, &odds);
+        }
+    }
+
+    #[test]
+    fn bet_binaries_to_bets_hash_matches_indices_path() {
+        // The binaries-based encoder (used by Bets::bets_hash) must produce
+        // exactly what the indices path produces for the same bets, across
+        // even and odd bet counts (the odd count exercises the zero-pad
+        // pending-carry char).
+        let mut state = 0x2545_F491_4F6C_DD1Du64;
+        let mut next = move |modulus: u64| {
+            state = state
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (state >> 33) % modulus
+        };
+        // single-bit-per-arena nibbles (0 = no pick), the shape real bet
+        // binaries have
+        const NIBBLES: [u32; 5] = [0, 1, 2, 4, 8];
+
+        for case in 0..100 {
+            let count = next(16) as usize;
+            let bins: Vec<u32> = (0..count)
+                .map(|_| {
+                    (0..5).fold(0, |acc, arena| {
+                        acc | (NIBBLES[next(5) as usize] << (arena * 4))
+                    })
+                })
+                .collect();
+            let via_binaries = bet_binaries_to_bets_hash(&bins);
+            let via_indices = bet_indices_to_bets_hash(
+                bins.iter()
+                    .map(|&b| binary_to_indices(b))
+                    .collect::<Vec<[u8; 5]>>(),
+            );
+            assert_eq!(via_binaries, via_indices, "bins {bins:?}, case {case}");
         }
     }
 

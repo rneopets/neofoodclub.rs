@@ -9,7 +9,7 @@ use crate::pirates::PartialPirateThings;
 use crate::{
     error::NfcError,
     math::{
-        amounts_hash_to_bet_amounts, bet_amounts_to_amounts_hash, bet_indices_to_bets_hash,
+        amounts_hash_to_bet_amounts, bet_amounts_to_amounts_hash, bet_binaries_to_bets_hash,
         bets_hash_to_bet_binaries, binary_to_indices, binary_to_table_index, indices_to_binary,
         BET_AMOUNT_HASH_MAX, BET_AMOUNT_MIN,
     },
@@ -309,7 +309,9 @@ impl Bets {
 
     /// Returns a string of the hash of the bets
     pub fn bets_hash(&self) -> String {
-        bet_indices_to_bets_hash(self.get_indices())
+        // Encode straight from the stored binaries: skips the intermediate
+        // indices vec `get_indices()` would allocate. Same output.
+        bet_binaries_to_bets_hash(&self.bet_binaries)
     }
 
     /// Returns a string of the hash of the bet amounts, or `None` if there are no amounts.

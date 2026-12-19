@@ -45,12 +45,13 @@ pub fn make_probabilities(odds: [[u8; 5]; 5]) -> [[f64; 5]; 5] {
     let mut std = [[1.0, 0.0, 0.0, 0.0, 0.0]; 5];
     let mut min = [[1.0, 0.0, 0.0, 0.0, 0.0]; 5];
     let mut max = [[1.0, 0.0, 0.0, 0.0, 0.0]; 5];
-    // let mut used = [[1.0, 0.0, 0.0, 0.0, 0.0]; 5];
 
     // turns out we only use _std values in the python implementation of NFC
-    // keeping the _used math to avoid confusion between NFC impls
-    // however, if we use this Rust code on the frontend of neofood.club
-    // that's the best time to expose this.
+    // either. The Python model additionally carries a `used` copy that gets
+    // renormalized (std / sum(std)); that math is intentionally not reproduced
+    // here - see the git history of this file and the Python implementation
+    // for it. If this Rust code ever backs the neofood.club frontend and the
+    // renormalized values are needed, that's the time to expose them.
 
     for arena in 0..5 {
         let mut min_prob: f64 = 0.0;
@@ -119,16 +120,6 @@ pub fn make_probabilities(odds: [[u8; 5]; 5]) -> [[f64; 5]; 5] {
                 }
             }
         }
-
-        // let mut return_sum = 0.0;
-        // for pirate in 1..5 {
-        //     used[arena][pirate] = std[arena][pirate];
-        //     return_sum += used[arena][pirate];
-        // }
-
-        // for pirate in 1..5 {
-        //     used[arena][pirate] /= return_sum;
-        // }
     }
 
     std
